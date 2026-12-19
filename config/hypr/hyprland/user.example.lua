@@ -1,0 +1,7 @@
+-- Your own Hyprland settings: binds, rules, plugin config. Loaded after the
+-- dithershell defaults and before look.lua.
+-- Copy this file to user.lua (kept out of git) and edit that.
+--
+-- Examples:
+-- hl.bind("SUPER + B", hl.dsp.exec_cmd("blueman-manager"))
+-- hl.config({ input = { kb_layout = "us" } })

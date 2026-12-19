@@ -64,8 +64,10 @@ require("hyprland.rules")
 require("hyprland.gestures")
 require("hyprland.keybinds")
 
--- User configs
-require("hyprland.user")
+-- Your own settings: hyprland/user.lua if it exists (not in git; see user.example.lua)
+local user_cfg = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/hypr/hyprland/user.lua"
+local f = io.open(user_cfg, "r")
+if f then f:close(); require("hyprland.user") end
 
 -- HyprMod managed settings
 require("hyprland-gui")

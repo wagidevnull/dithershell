@@ -8,3 +8,5 @@ config/hypr/workspaces.*
 *.save
 *.pre-*
 __pycache__/
+# your own settings (template: hyprland/user.example.lua)
+config/hypr/hyprland/user.lua
