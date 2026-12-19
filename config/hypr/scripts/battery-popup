@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Shows the bar's battery tooltip on its own for a few seconds: started by
+scripts/battery when the charger is plugged in, so the charging animation plays
+without hovering. Sits by the bar, wherever the bar is. Closing it lets the layer
+fade dither it out.
+    battery-popup [seconds]
+"""
+import json
+import os
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+BATTERY = HOME + "/.config/hypr/scripts/battery"
+SECONDS = float(sys.argv[1]) if len(sys.argv) > 1 else 5
+# distance from the bar's far end to the battery block, roughly (bottom/top bar: from
+# the right edge; left/right bar: from the bottom)
+ALONG = {"bottom": 250, "top": 250, "left": 60, "right": 60}
+GAP = 8
+
+
+def theme():
+    out = subprocess.run(
+        ["lua", "-e", 'local c = dofile(os.getenv("T")).colors print(c.bg) print(c.fg)'],
+        capture_output=True, text=True, env={**os.environ, "T": CONF + "/theme.lua"}).stdout.split()
+    return (out + ["#1b2230", "#d8ceb3"])[:2] if len(out) < 2 else out[:2]
+
+
+def bar_position():
+    try:
+        with open(CONF + "/bar-position") as f:
+            v = f.read().strip()
+    except OSError:
+        v = ""
+    return v if v in ("top", "left", "right") else "bottom"
+
+
+class Popup(Gtk.Window):
+    def __init__(self):
+        super().__init__()
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "battery-popup")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
+        pos = bar_position()
+        E = GtkLayerShell.Edge
+        bar_edge = {"bottom": E.BOTTOM, "top": E.TOP, "left": E.LEFT, "right": E.RIGHT}[pos]
+        along_edge = E.RIGHT if pos in ("bottom", "top") else E.BOTTOM
+        for edge, margin in ((bar_edge, GAP), (along_edge, ALONG[pos])):
+            GtkLayerShell.set_anchor(self, edge, True)
+            GtkLayerShell.set_margin(self, edge, margin)
+
+        bg, fg = theme()
+        css = Gtk.CssProvider()
+        css.load_from_data((
+            "window { background: %s; border: 2px solid %s; }"
+            "label { color: %s; font-family: Terminus, monospace; font-weight: bold; font-size: 14px; padding: 6px 8px; }"
+            % (bg, fg, fg)).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.label = Gtk.Label(xalign=0)
+        self.add(self.label)
+
+        # the bar's own battery script draws the frames; DS_BATTERY_POPUP stops it
+        # from starting another popup
+        self.proc = subprocess.Popen([BATTERY], stdout=subprocess.PIPE, text=True,
+                                     env={**os.environ, "DS_BATTERY_POPUP": "1"})
+        GLib.io_add_watch(self.proc.stdout, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, self.on_line)
+        GLib.timeout_add(int(SECONDS * 1000), self.quit)
+        self.shown = False
+
+    def on_line(self, src, cond):
+        line = src.readline()
+        if not line:
+            self.quit()
+            return False
+        try:
+            tip = json.loads(line).get("tooltip", "")
+        except ValueError:
+            return True
+        self.label.set_markup(tip)
+        if not self.shown:
+            self.shown = True
+            self.show_all()
+        return True
+
+    def quit(self):
+        self.proc.terminate()
+        Gtk.main_quit()
+        return False
+
+
+if __name__ == "__main__":
+    Popup()
+    Gtk.main()

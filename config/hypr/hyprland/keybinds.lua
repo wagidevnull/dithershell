@@ -63,7 +63,7 @@ create_bind(vars.kbRestoreLock, hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
 
 -- Kill/restart the bar
 create_bind("CTRL + SUPER + SHIFT + R", hl.dsp.exec_cmd("pkill -x waybar"), release)
-create_bind("CTRL + SUPER + ALT + R", hl.dsp.exec_cmd("pkill -x waybar; sleep .2; waybar"), release)
+create_bind("CTRL + SUPER + ALT + R", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/restart-bar"), release)
 
 for i = 1, 10 do
     local key = i % 10 -- 10 maps to key 0

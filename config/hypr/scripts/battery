@@ -4,10 +4,14 @@
 # Tooltip: an ASCII battery. Charging: ">" pulses flow into the empty part.
 # Discharging: a gap drains out of the charge. Other states: still picture.
 # Animates at 4 fps only while charging/discharging, else one line every 5 s.
+# Plugging the charger in opens scripts/battery-popup (the tooltip on its own for a
+# few seconds), unless DS_BATTERY_POPUP is set (the popup runs this script too).
+# --short: bar text is just the sign and percent ("+62%"), for a bar on the left or right.
 bat=${BATTERY:-$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1)}  # BATTERY=dir to test
 [ -n "$bat" ] || { printf '{"text": ""}\n'; exec sleep infinity; }
 
 W=20  # cells inside the battery
+short=; [ "$1" = --short ] && short=1
 
 get() { # get <file>: first line of a sysfs file, or empty
     v=; [ -r "$bat/$1" ] && read -r v < "$bat/$1"; printf '%s' "$v"
@@ -51,9 +55,15 @@ frame() { # frame <k>: the battery's middle line for animation step k
 }
 
 edge=$(printf '%*s' $W '' | tr ' ' '-')
-k=0 n=0
+k=0 n=0 last=
 while :; do
-    [ $((n % 4)) -eq 0 ] && poll   # re-read the battery once a second
+    if [ $((n % 4)) -eq 0 ]; then  # re-read the battery once a second
+        poll
+        if [ "$status" = Charging ] && [ -n "$last" ] && [ "$last" != Charging ] && [ -z "$DS_BATTERY_POPUP" ]; then
+            pgrep -f scripts/battery-popup >/dev/null || setsid -f "${0%/*}/battery-popup" >/dev/null 2>&1
+        fi
+        last=$status
+    fi
     n=$((n + 1))
     case "$status" in
         Charging) text="+ Bat: $cap%"; class='"charging"'; word=charging ;;
@@ -62,6 +72,7 @@ while :; do
         *) text="Bat: $cap%"; class='"idle"'; word="plugged in, not charging" ;;
     esac
     [ "$status" != Charging ] && [ "$cap" -le 15 ] && class="$class, \"critical\""
+    [ -n "$short" ] && text="${text%% *}$cap%" && [ "$text" = "Bat:$cap%" ] && text="$cap%"
 
     info="$word  $cap%"
     [ -n "$watts" ] && [ "${watts:-0}" -gt 0 ] && info="$info\\n $((watts / 10)).$((watts % 10)) W"

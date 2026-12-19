@@ -109,18 +109,32 @@ hl.workspace_rule({ workspace = "w[tv1]s[false]", gaps_out = 20 + ring_outer })
 hl.workspace_rule({ workspace = "f[1]s[false]", gaps_out = 20 + ring_outer })
 
 ----------------------------------------------------------------------------
--- Bar: waybar, flat at the bottom (tags 1-9, layout, title, status blocks)
+-- Bar: waybar, flat along one edge (tags 1-9, layout, title, status blocks).
+-- The edge is in ~/.config/dithershell/bar-position: top, bottom (default), left
+-- or right (settings window > bar). On the left or right the bar is narrow:
+-- no window title, RAM or kernel, and the clock and battery are shortened.
 ----------------------------------------------------------------------------
-write(home .. "/.config/waybar/config.jsonc", [[
+local bar_pos = "bottom"
+do
+    local f = io.open(home .. "/.config/dithershell/bar-position", "r")
+    local v = f and f:read("l")
+    if f then f:close() end
+    if v == "top" or v == "left" or v == "right" then bar_pos = v end
+end
+local bar_side = bar_pos == "left" or bar_pos == "right"
+local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
 // ]] .. header .. [[
 
 {
     "layer": "top",
-    "position": "bottom",
-    "height": 30,
+    "position": "]] .. bar_pos .. [[",
+    ]] .. (bar_side and '"width": 44,' or '"height": 30,') .. [[
+
     "spacing": 0,
-    "modules-left": ["hyprland/workspaces", "custom/layout", "hyprland/window"],
-    "modules-right": ["custom/caffeine", "custom/dnd", "tray", "memory", "custom/battery", "custom/kernel", "clock"],
+    "modules-left": ]] .. (bar_side and '["hyprland/workspaces", "custom/layout"]'
+                                     or '["hyprland/workspaces", "custom/layout", "hyprland/window"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/caffeine", "custom/dnd", "tray", "custom/battery", "clock"]'
+                                      or '["custom/caffeine", "custom/dnd", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
         "persistent-workspaces": { "*": 9 },
@@ -139,6 +153,7 @@ write(home .. "/.config/waybar/config.jsonc", [[
     "custom/caffeine": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/caffeine waybar",
         "return-type": "json",
+        "align": 0.5,
         "signal": 9,
         "interval": 30,
         "on-click": "]] .. home .. [[/.config/hypr/scripts/caffeine toggle"
@@ -146,6 +161,7 @@ write(home .. "/.config/waybar/config.jsonc", [[
     "custom/dnd": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/dnd waybar",
         "return-type": "json",
+        "align": 0.5,
         "signal": 9,
         "interval": 30,
         "on-click": "]] .. home .. [[/.config/hypr/scripts/dnd toggle"
@@ -160,7 +176,8 @@ write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false
     },
     "custom/battery": {
-        "exec": "]] .. home .. [[/.config/hypr/scripts/battery",
+        "align": 0.5,
+        "exec": "]] .. home .. [[/.config/hypr/scripts/battery]] .. (bar_side and " --short" or "") .. [[",
         "return-type": "json",
         "restart-interval": 5
     },
@@ -170,7 +187,7 @@ write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false
     },
     "clock": {
-        "format": "{:%a %b %d  %H:%M}",
+        "format": "]] .. (bar_side and "{:%H\\n%M}" or "{:%a %b %d  %H:%M}") .. [[",
         "interval": 60,
         "tooltip-format": "<tt>{calendar}</tt>"
     }
@@ -224,10 +241,27 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 #custom-battery.critical { color: @red@; box-shadow: inset 0 -2px @red@; }
 #custom-kernel { color: @purple@; }
 #clock { color: @cyan@; box-shadow: inset 0 -2px @cyan@; margin-right: 12px; }
-]]):gsub("@(%w+)@", function(k) return c[k] or c.fg end))
+]] .. (bar_side and [[
+/* left/right bar: blocks stacked, spaced vertically */
+#workspaces button { padding: 3px 0; }
+#custom-layout { padding: 6px 0; }
+/* the icon font's characters are wider than the icons, so nudge them to look centred */
+#custom-caffeine, #custom-dnd { padding: 4px 0 4px 9px; margin: 2px 0; }
+#custom-battery { font-size: 12px; padding-left: 4px; }
+#tray { margin: 8px 0; }
+#custom-battery, #clock { padding: 2px 0; margin: 6px 0; }
+#clock { margin-bottom: 10px; }
+]] or "")):gsub("@(%w+)@", function(k) return c[k] or c.fg end)
+    -- the coloured line under a block sits on the screen-edge side of the bar
+    :gsub("inset 0 %-2px", ({ bottom = "inset 0 -2px", top = "inset 0 2px", left = "inset 2px 0", right = "inset -2px 0" })[bar_pos]))
 
 -- running waybar re-reads style.css on SIGUSR2 (config changes need a restart)
-if style_changed then os.execute("pkill -USR2 -x waybar >/dev/null 2>&1 &") end
+if bar_config_changed then
+    -- scripts/restart-bar: one restart at a time, and only one bar left running
+    os.execute("pgrep -x waybar >/dev/null && setsid -f " .. home .. "/.config/hypr/scripts/restart-bar >/dev/null 2>&1")
+elseif style_changed then
+    os.execute("pkill -USR2 -x waybar >/dev/null 2>&1 &")
+end
 
 ----------------------------------------------------------------------------
 -- foot (terminal): same colours as kitty, read back from the kitty theme that

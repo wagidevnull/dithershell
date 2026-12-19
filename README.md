@@ -1,7 +1,7 @@
 # dithershell
 
 A Hyprland desktop built from plain tools: framed window borders, square
-corners, a flat bottom bar (waybar), rofi menus, mako notifications and
+corners, a flat bar (waybar, on any edge), rofi menus, mako notifications and
 hyprlock, all coloured from one theme file. Hot corners open a settings menu
 (top right) and a system menu (bottom right).
 
@@ -38,6 +38,11 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   on/off (remembered across logins), the lock screen wallpaper, the bar and the
   Qt theme. `dithershell-settings <page>` opens a page directly.
 - **Corner menus close** once the pointer moves away from them.
+- **Bar position**: top, bottom, left or right (settings window > bar). On the
+  left or right the bar is narrow: no window title, RAM or kernel.
+- **Charger plugged in**: the battery tooltip pops up on its own for a few
+  seconds with the charging animation.
+- **Theme previews**: the settings window draws a small desktop in each theme.
 - **Bottom-right corner**: system menu (Wi-Fi, Bluetooth, displays, audio,
   Hyprland settings, session). Session dims the screen and asks before every
   action. Ctrl+Alt+Delete opens it too.
@@ -89,7 +94,9 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   `dithershell-lock restore` brings them back.
 - `config/hypr/scripts/`: `hotcorners`, `settings-menu` (quick settings), `system-menu`,
   `session-menu`, `caffeine`, `dnd`, `battery` (bar block with an animated
-  ASCII tooltip) and `record` (screen recording toggle).
+  ASCII tooltip), `battery-popup` (that tooltip on its own when the charger is
+  plugged in), `restart-bar` (one waybar restart at a time) and `record` (screen
+  recording toggle).
 - `bin/`: `dithershell-apptheme`, `dithershell-dither`, `dithershell-lock`,
   `dithershell-lockfade`, `dithershell-screenshot`, `dithershell-settings` (GTK 4
   window, styled from the theme), `dithershell-wallpaper`.

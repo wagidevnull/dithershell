@@ -65,7 +65,8 @@ for k in pairs(themes) do names[#names + 1] = k end
 table.sort(names)
 
 -- themes = sorted theme names (used by the Hyprland settings menu)
-local M = { name = theme, colors = colors, mix = mix, themes = names }
+-- palettes = every theme's colours, by name (the settings window draws previews)
+local M = { name = theme, colors = colors, mix = mix, themes = names, palettes = themes }
 
 function M.apply()
     -- Kitty follows the theme: write ~/.config/kitty/themes/dithershell.conf (kitty.conf

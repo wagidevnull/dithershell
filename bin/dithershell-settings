@@ -35,6 +35,7 @@ CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithe
 THEME = os.path.join(CONF, "theme.lua")
 SCRIPTS = HOME + "/.config/hypr/scripts"
 MONITORS = HOME + "/.config/hypr/monitors.lua"
+BAR_POS = os.path.join(CONF, "bar-position")
 DESKTOP_LINK = os.path.join(CONF, "wallpaper")
 LOCK_LINK = os.path.join(CONF, "lock-wallpaper")
 WALLDIR = os.environ.get("WALLPAPER_DIR", HOME + "/Pictures/Wallpapers")
@@ -150,8 +151,103 @@ switch:checked slider { background: %(bg)s; }
 flowboxchild { padding: 4px; border: 3px solid transparent; border-radius: 0; background: none; }
 flowboxchild:hover { border-color: alpha(%(fg)s, 0.4); }
 flowboxchild.ds-current { border-color: %(fg)s; }
+.ds-theme { padding: 6px; border: 2px solid transparent; }
+.ds-theme:hover { border-color: alpha(%(fg)s, 0.4); }
+.ds-theme.ds-current { border-color: %(fg)s; }
 scrolledwindow, flowbox, viewport { background: %(bg)s; }
 """
+
+
+PREVIEW_W, PREVIEW_H = 240, 150
+
+
+def all_palettes():
+    """[(name, {slot: "#rrggbb"})] for every theme in theme.lua, sorted by name."""
+    out = subprocess.run(
+        ["lua", "-e", 'local t = dofile(os.getenv("THEME")) for _, n in ipairs(t.themes) do '
+                      'for k, v in pairs(t.palettes[n]) do print(n, k, v) end end'],
+        capture_output=True, text=True, env={**os.environ, "THEME": THEME}, stdin=subprocess.DEVNULL,
+    ).stdout
+    pals = {}
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            pals.setdefault(parts[0], {})[parts[1]] = parts[2][:7]
+    return sorted(pals.items())
+
+
+def draw_preview(cr, w, h, p):
+    """A small dithershell desktop in palette p: dithered wallpaper, a terminal window
+    with the focus ring, an unfocused window, and the bar."""
+    rgb = lambda k: hex_rgb(p.get(k) or p.get("fg", "#ffffff"))
+    bg, fg = rgb("bg"), rgb("fg")
+    bar_h = 14
+    # wallpaper: an ordered dither from bg to fg, darker towards the bottom
+    cr.set_source_rgb(*bg)
+    cr.paint()
+    cr.set_source_rgb(*rgb("dark"))
+    cell = 2
+    for y in range(0, h - bar_h, cell):
+        t = 0.55 * (1 - y / (h - bar_h))
+        for x in range(0, w, cell):
+            if bayer(x // cell, y // cell) < t * 0.6:
+                cr.rectangle(x, y, cell, cell)
+    cr.fill()
+    # unfocused window
+    cr.set_source_rgb(*bg)
+    cr.rectangle(150, 18, 78, 96)
+    cr.fill()
+    cr.set_source_rgb(*rgb("grey"))
+    cr.set_line_width(2)
+    cr.rectangle(150, 18, 78, 96)
+    cr.stroke()
+    for i, k in enumerate(("fg", "dark", "fg", "dark")):
+        cr.set_source_rgb(*rgb(k))
+        cr.rectangle(158, 28 + i * 10, 40 + (i % 2) * 18, 4)
+        cr.fill()
+    # focused terminal: ring, gap, window
+    x0, y0, x1, y1 = 10, 10, 140, h - bar_h - 10
+    cr.set_source_rgb(*rgb("lavender"))
+    cr.set_line_width(3)
+    cr.rectangle(x0, y0, x1 - x0, y1 - y0)
+    cr.stroke()
+    cr.set_source_rgb(*bg)
+    cr.rectangle(x0 + 4, y0 + 4, x1 - x0 - 8, y1 - y0 - 8)
+    cr.fill()
+    # terminal text: prompt, ls output in the ANSI colours
+    lines = [[("green", 10), ("fg", 34)], [("blue", 18), ("cyan", 14), ("purple", 20)],
+             [("yellow", 24), ("red", 12), ("fg", 16)], [("fg", 40), ("dark", 30)],
+             [("green", 10), ("fg", 8)]]
+    for r, line in enumerate(lines):
+        x = x0 + 10
+        for k, n in line:
+            cr.set_source_rgb(*rgb(k))
+            cr.rectangle(x, y0 + 12 + r * 11, n, 5)
+            cr.fill()
+            x += n + 5
+    # bar: tags, active tag, status blocks with their underlines
+    cr.set_source_rgb(*rgb("bar_bg"))
+    cr.rectangle(0, h - bar_h, w, bar_h)
+    cr.fill()
+    for i in range(6):
+        key = "blue" if i == 2 else ("dark" if i < 4 else None)
+        if key:
+            cr.set_source_rgb(*rgb(key))
+            cr.rectangle(i * 11, h - bar_h, 11, bar_h)
+            cr.fill()
+        cr.set_source_rgb(*(bg if i == 2 else fg))
+        cr.rectangle(i * 11 + 4, h - bar_h + 5, 3, 4)
+        cr.fill()
+    x = w - 8
+    for k, n in (("cyan", 34), ("purple", 26), ("green", 22), ("blue", 28)):
+        x -= n
+        cr.set_source_rgb(*rgb(k))
+        cr.rectangle(x, h - bar_h + 5, n, 4)
+        cr.fill()
+        if k != "purple":
+            cr.rectangle(x, h - 2, n, 2)
+            cr.fill()
+        x -= 8
 
 
 def hex_rgb(c):
@@ -310,6 +406,18 @@ class Settings(Gtk.ApplicationWindow):
 
         page = self.page("bar", "bar")
         self.button_row(page, "toggle bar", lambda *_: run("pkill", "-USR1", "-x", "waybar"))
+        self.sub_heading(page, "position")
+        row = Gtk.Box(spacing=8, margin_top=4)
+        self.bar_buttons = {}
+        for pos in ("top", "bottom", "left", "right"):
+            b = Gtk.Button(label=pos)
+            b.connect("clicked", lambda _b, p=pos: self.set_bar_position(p))
+            row.append(b)
+            self.bar_buttons[pos] = b
+        page.append(row)
+        self.bar_note = self.label("left and right: no window title, RAM or kernel", "ds-note")
+        page.append(self.bar_note)
+        self.mark_bar_position()
 
         page = self.page("qt", "qt theme", "style, fonts and icons for Qt apps")
         self.button_row(page, "open qt6ct", lambda *_: launch("qt6ct"))
@@ -1010,21 +1118,24 @@ class Settings(Gtk.ApplicationWindow):
 
     # theme
     def fill_themes(self):
-        child = self.theme_box.get_first_child()
-        while child:
-            self.theme_box.remove(child)
-            child = self.theme_box.get_first_child()
-        names = subprocess.run(
-            ["lua", "-e", 'for _, n in ipairs(dofile(os.getenv("THEME")).themes) do print(n) end'],
-            capture_output=True, text=True, env={**os.environ, "THEME": THEME}, stdin=subprocess.DEVNULL,
-        ).stdout.split()
-        for n in names:
-            b = Gtk.Button(label=n, halign=Gtk.Align.START)
-            b.set_size_request(220, -1)
-            if n == self.theme_name:
-                b.add_css_class("ds-current")
-            b.connect("clicked", lambda _b, n=n: self.set_theme(n))
-            self.theme_box.append(b)
+        self.clear(self.theme_box)
+        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3,
+                           column_spacing=14, row_spacing=14, homogeneous=True)
+        for name, pal in all_palettes():
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.add_css_class("ds-theme")
+            if name == self.theme_name:
+                card.add_css_class("ds-current")
+            art = Gtk.DrawingArea(content_width=PREVIEW_W, content_height=PREVIEW_H)
+            art.set_draw_func(lambda _a, cr, w, h, pal=pal: draw_preview(cr, w, h, pal))
+            card.append(art)
+            card.append(self.label(name + ("  (current)" if name == self.theme_name else "")))
+            click = Gtk.GestureClick()
+            click.connect("released", lambda *_a, n=name: self.set_theme(n))
+            card.add_controller(click)
+            card.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+            flow.append(card)
+        self.theme_box.append(flow)
 
     def set_theme(self, name):
         if name == self.theme_name:
@@ -1039,8 +1150,7 @@ class Settings(Gtk.ApplicationWindow):
             with open(target, "w") as f:
                 f.write(src)
             subprocess.run(["hyprctl", "reload"], capture_output=True)  # look.lua re-runs theme.apply()
-            subprocess.run(["pkill", "-x", "waybar"])
-            launch("waybar")
+            subprocess.run([SCRIPTS + "/restart-bar"])
             GLib.idle_add(self.restyle)
         threading.Thread(target=work, daemon=True).start()
 
@@ -1052,6 +1162,33 @@ class Settings(Gtk.ApplicationWindow):
         self.subtitle.set_text("theme: %s" % self.theme_name)
         self.theme_note.set_text("")
         self.fill_themes()
+
+    # bar
+    def bar_position(self):
+        try:
+            with open(BAR_POS) as f:
+                v = f.read().strip()
+        except OSError:
+            v = ""
+        return v if v in ("top", "left", "right") else "bottom"
+
+    def mark_bar_position(self):
+        cur = self.bar_position()
+        for pos, b in self.bar_buttons.items():
+            if pos == cur:
+                b.add_css_class("ds-current")
+            else:
+                b.remove_css_class("ds-current")
+
+    def set_bar_position(self, pos):
+        if pos == self.bar_position():
+            return
+        os.makedirs(CONF, exist_ok=True)
+        with open(BAR_POS, "w") as f:
+            f.write(pos + "\n")
+        self.mark_bar_position()
+        # look.lua rewrites the waybar config on reload and restarts the bar
+        self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
 
     # session
     def ask(self, name, cmd):
