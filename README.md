@@ -1,7 +1,6 @@
 # dithershell
 
-Hyprland config with square windows, a waybar bar, rofi menus, and fades that
-dither instead of blending. One theme file colours all of it.
+retro inspired hyprland config
 
 ![dithershell, sand theme](docs/workspace.png)
 
@@ -18,20 +17,17 @@ paru -S --needed $(grep -v '^#' packages-aur.txt)   # optional
 ```
 
 `install.sh` symlinks the configs into `~/.config` and the scripts into
-`~/.local/bin`. Anything already there is renamed to `<name>.pre-dots`. It also
-offers to install [palettize](https://github.com/wagidevnull/palettize), which
-recolours wallpapers to match the theme. Log in to Hyprland afterwards, or run
-`hyprctl reload` if you're already in it.
+`~/.local/bin`. It also offers to install [palettize](https://github.com/wagidevnull/palettize), which
+recolors your wallpaper to match the theme. Log in to Hyprland afterwards, or run
+`hyprctl reload` if you're already in it. 
 
 ## Getting around
-
-![settings window and the quick settings menu](docs/menu.png)
 
 - Top-right corner: quick settings. Bottom-right corner: system menu.
 - `dithershell-settings` (or `/settings` in the launcher) opens the settings
   window: theme, wallpaper, bar, Wi-Fi, Bluetooth, audio, displays, lock screen
   and the rest.
-- `/theme` and `/wallpaper` in the launcher open those pickers.
+- `/theme` and `/wallpaper` in the launcher to open those pickers.
 
 | Key | Does |
 | --- | --- |
@@ -49,10 +45,10 @@ The rest of the bindings, and the default apps, are in `config/hypr/variables.lu
 
 ![16 of the themes](docs/themes.png)
 
-There are 20. Two-colour themes (sand, ink, phosphor, ...) run everything in a
-background and a text colour; full-colour ones (everforest, gruvbox, nord, ...)
-use the whole palette. Pick one in the settings window, or set
-`local theme = "..."` in `config/dithershell/theme.lua` and reload.
+Plenty of themes to choose from. Two-colour themes (sand, ink, phosphor, ...) 
+or full-colour ones (everforest, gruvbox, nord, ...)
+Pick one in the settings window, or set
+`local theme = "..."` in `config/dithershell/theme.lua` and reload
 
 The theme also reaches kitty, foot, GTK and Qt apps, xclock, and Firefox if
 textfox is installed.
