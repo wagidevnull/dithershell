@@ -298,7 +298,7 @@ mainbox {
 }
 inputbar { children: [prompt, entry]; spacing: 10px; }
 prompt { text-color: @bg; background-color: @fg; padding: 0 6px; }
-entry { placeholder: ""; cursor: text; }
+entry { placeholder: ""; cursor: text; text-color: @fg; } /* rofi's default theme colours the typed text otherwise */
 listview { lines: 10; scrollbar: false; spacing: 0; fixed-height: false; }
 element { padding: 2px 6px; }
 element normal.normal, element alternate.normal, element normal.active, element alternate.active,
