@@ -3,9 +3,7 @@
 Hyprland config with square windows, a waybar bar, rofi menus, and fades that
 dither instead of blending. One theme file colours all of it.
 
-![dithershell desktop, sand theme](docs/desktop.png)
-
-![quick settings menu](docs/menu.png)
+![dithershell, sand theme](docs/workspace.png)
 
 ## Install
 
@@ -27,6 +25,8 @@ recolours wallpapers to match the theme. Log in to Hyprland afterwards, or run
 
 ## Getting around
 
+![settings window and the quick settings menu](docs/menu.png)
+
 - Top-right corner: quick settings. Bottom-right corner: system menu.
 - `dithershell-settings` (or `/settings` in the launcher) opens the settings
   window: theme, wallpaper, bar, Wi-Fi, Bluetooth, audio, displays, lock screen
@@ -46,6 +46,8 @@ recolours wallpapers to match the theme. Log in to Hyprland afterwards, or run
 The rest of the bindings, and the default apps, are in `config/hypr/variables.lua`.
 
 ## Themes
+
+![16 of the themes](docs/themes.png)
 
 There are 20. Two-colour themes (sand, ink, phosphor, ...) run everything in a
 background and a text colour; full-colour ones (everforest, gruvbox, nord, ...)
