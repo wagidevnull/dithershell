@@ -110,6 +110,7 @@ tagged_rule(float_60_70_tag, {
     "org.pulseaudio.pavucontrol|com.saivert.pwvucontrol", -- Audio control
     "yad-icon-browser",                                   -- GTK icon browser
     "nwg-displays",                                       -- Display settings
+    "dithershell.settings",                               -- dithershell settings window
 }, "class")
 
 -- 70% x 80%

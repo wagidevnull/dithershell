@@ -29,15 +29,21 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   `local theme = ...` in `config/dithershell/theme.lua` and `hyprctl reload`.
   The theme colours Hyprland, waybar, rofi, mako, hyprlock, kitty, foot,
   xclock, GTK/Qt/KDE apps and Firefox (if textfox is installed in the profile).
-- **Top-right corner**: settings menu (caffeine, do not disturb, bar, theme,
-  wallpaper, lock screen wallpaper, Qt theme).
+- **Top-right corner**: quick settings (caffeine, do not disturb, theme,
+  wallpaper, dithershell). "dithershell" opens the settings window
+  (`dithershell-settings`, also in the app launcher): everything from both
+  corners' menus (caffeine, do not disturb, theme, desktop wallpaper, the
+  settings apps, session actions) plus dither fades and lock screen dither
+  on/off (remembered across logins), the lock screen wallpaper, the bar and the
+  Qt theme. `dithershell-settings <page>` opens a page directly.
+- **Corner menus close** once the pointer moves away from them.
 - **Bottom-right corner**: system menu (Wi-Fi, Bluetooth, displays, audio,
   Hyprland settings, session). Session dims the screen and asks before every
   action. Ctrl+Alt+Delete opens it too.
 - **Wallpaper**: `dithershell-wallpaper` (Super+Shift+W) picks from
   `~/Pictures/Wallpapers` and links it to `~/.config/dithershell/wallpaper`.
   The lock screen has its own, `~/.config/dithershell/lock-wallpaper`
-  (settings menu > lock screen wallpaper, or `dithershell-wallpaper --lock`);
+  (dithershell settings > lock screen, or `dithershell-wallpaper --lock`);
   "match desktop wallpaper" makes it follow the desktop one, which is the default.
 - **Screenshots**: Print (screen), Super+Shift+S (region), saved to
   `~/Pictures/Screenshots` and copied.
@@ -46,6 +52,12 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   the windows build back in. Bar tooltips only dissolve out (Hyprland doesn't
   fade layer popups in). `dithershell-dither off` turns it off until the next
   login; `dithershell-dither on` turns it back on.
+- **Lock screen dither**: the lock screen itself builds in and dissolves out,
+  through a small Hyprland plugin (`plugin/`). `dithershell-lockfade load` runs
+  at login and builds it first when needed (about 30 s, needs gcc, make and
+  pkg-config); a plugin only works with the exact Hyprland it was built for, so
+  after a Hyprland update it rebuilds on the next login. `dithershell-lockfade
+  remove` goes back to the stock lock screen.
 - **Apps**: terminal, browser, editor and file manager are set in
   `config/hypr/variables.lua`, along with the key bindings.
 
@@ -74,11 +86,18 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   window's opacity to 0 while hyprlock runs and puts it back after, which the
   patched shaders draw as the build-in. If windows are ever left invisible,
   `dithershell-lock restore` brings them back.
-- `config/hypr/scripts/`: `hotcorners`, `settings-menu`, `system-menu`,
+- `config/hypr/scripts/`: `hotcorners`, `settings-menu` (quick settings), `system-menu`,
   `session-menu`, `caffeine`, `dnd`, `battery` (bar block with an animated
   ASCII tooltip) and `record` (screen recording toggle).
 - `bin/`: `dithershell-apptheme`, `dithershell-dither`, `dithershell-lock`,
-  `dithershell-screenshot`, `dithershell-wallpaper`.
+  `dithershell-lockfade`, `dithershell-screenshot`, `dithershell-settings` (GTK 4
+  window, styled from the theme), `dithershell-wallpaper`.
+- `plugin/`: the lock-screen fade. Hyprland always draws the lock screen at full
+  strength, so the plugin hooks the function that draws it (a copy of
+  Hyprland's, plus a fade from the lock screen's first frame) and, after unlock,
+  draws the lock screen's last image fading out. The patched shaders turn both
+  fades into the dither. The build goes to `~/.local/share/dithershell/`; while
+  it exists, `look.lua` turns hyprlock's own fade off.
 - `config/fish`: config.fish and the greeting: a slant ASCII banner of the running
   distro (by `ID` in `/etc/os-release`) centred over the fastfetch box in
   `config/fastfetch`, coloured with ANSI blue/magenta/cyan so it follows the terminal theme.

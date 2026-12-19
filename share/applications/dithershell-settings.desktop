@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=dithershell settings
+Comment=Dither effects, lock screen wallpaper, bar and Qt theme
+Exec=dithershell-settings
+Icon=preferences-desktop
+Terminal=false
+Categories=Settings;
+StartupWMClass=dithershell.settings

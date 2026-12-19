@@ -1,0 +1,548 @@
+#!/usr/bin/env python3
+"""dithershell settings window (quick settings > dithershell).
+
+  dithershell-settings [page]    page: toggles, theme, wallpaper, effects, lock,
+                                 bar, qt, devices, session
+
+Everything from both hot-corner menus plus dithershell's own options: caffeine,
+do not disturb, theme, wallpapers (desktop and lock screen), dither effects,
+bar, Qt theme, the settings apps and the session actions. Styled from ~/.config/dithershell/theme.lua. Everything it
+changes goes through the same commands as the rest of dithershell
+(dithershell-dither, dithershell-lockfade, the lock-wallpaper link), so the
+command line and this window always agree.
+"""
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+THEME = os.path.join(CONF, "theme.lua")
+SCRIPTS = HOME + "/.config/hypr/scripts"
+DESKTOP_LINK = os.path.join(CONF, "wallpaper")
+LOCK_LINK = os.path.join(CONF, "lock-wallpaper")
+WALLDIR = os.environ.get("WALLPAPER_DIR", HOME + "/Pictures/Wallpapers")
+THUMBS = os.path.join(os.environ.get("XDG_CACHE_HOME", HOME + "/.cache"), "dithershell/thumbs")
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
+THUMB_W, THUMB_H = 200, 120
+MATCH = "match desktop"
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+
+
+def launch(*cmd):
+    """Start a program on its own (it outlives this window)."""
+    try:
+        subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def theme_colours():
+    out = subprocess.run(
+        ["lua", "-e", 'local t = dofile(os.getenv("THEME")) local c = t.colors '
+                      'print(t.name or "") print(c.bg) print(c.fg) print(c.dark or c.bg)'],
+        capture_output=True, text=True, env={**os.environ, "THEME": THEME}, stdin=subprocess.DEVNULL,
+    ).stdout.split("\n")
+    if len(out) < 4 or not out[1].startswith("#"):
+        return "", "#1b2230", "#d8ceb3", "#141a25"
+    return out[0], out[1], out[2], out[3]
+
+
+CSS = """
+window, .ds { background: %(bg)s; color: %(fg)s; font-family: "Terminess Nerd Font", "Terminus", monospace; font-size: 15px; }
+.ds-side { padding: 24px 0 24px 0; min-width: 250px; border-right: 2px solid %(fg)s; }
+.ds-side > label.ds-sub { padding: 0 24px; }
+.ds-sub { opacity: 0.6; }
+.ds-nav { background: none; margin-top: 14px; }
+.ds-nav row { padding: 9px 24px; border-radius: 0; background: none; color: %(fg)s; }
+.ds-nav row:hover { background: alpha(%(fg)s, 0.12); }
+.ds-nav row:selected { background: %(fg)s; color: %(bg)s; }
+.ds-nav row.ds-group { padding: 16px 24px 4px 24px; opacity: 0.55; font-size: 13px; }
+.ds-nav row.ds-group:hover { background: none; }
+button.ds-current { background: %(fg)s; color: %(bg)s; }
+.ds-page { padding: 28px 32px; }
+.ds-heading { font-size: 22px; font-weight: bold; border-bottom: 2px solid %(fg)s; padding-bottom: 6px; margin-bottom: 4px; }
+.ds-row { padding: 10px 0; }
+.ds-note { opacity: 0.6; font-size: 13px; }
+button { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; border-radius: 0; box-shadow: none; padding: 4px 14px; }
+button:hover { background: %(fg)s; color: %(bg)s; }
+switch { background: %(dark)s; border: 2px solid %(fg)s; border-radius: 0; min-height: 22px; }
+switch:checked { background: %(fg)s; }
+switch slider { background: %(bg)s; border: 2px solid %(fg)s; border-radius: 0; box-shadow: none; min-width: 20px; min-height: 20px; }
+switch:checked slider { background: %(bg)s; }
+flowboxchild { padding: 4px; border: 3px solid transparent; border-radius: 0; background: none; }
+flowboxchild:hover { border-color: alpha(%(fg)s, 0.4); }
+flowboxchild.ds-current { border-color: %(fg)s; }
+scrolledwindow, flowbox, viewport { background: %(bg)s; }
+"""
+
+
+def thumb_path(path):
+    st = os.stat(path)
+    key = hashlib.sha1(("%s:%d:%d" % (path, st.st_mtime_ns, st.st_size)).encode()).hexdigest()
+    return os.path.join(THUMBS, key + ".png")
+
+
+def natural(name):
+    return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", name)]
+
+
+def load_thumb(path):
+    """Path of a cached thumbnail PNG for path, made if needed (called off the UI thread)."""
+    try:
+        cached = thumb_path(path)
+        if os.path.exists(cached):
+            return cached
+        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, THUMB_W * 2, THUMB_H * 2, True)
+        # fill the tile: scale to cover, then crop the middle
+        s = max(THUMB_W / pb.get_width(), THUMB_H / pb.get_height())
+        w, h = max(THUMB_W, round(pb.get_width() * s)), max(THUMB_H, round(pb.get_height() * s))
+        pb = pb.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
+        pb = pb.new_subpixbuf((w - THUMB_W) // 2, (h - THUMB_H) // 2, THUMB_W, THUMB_H)
+        os.makedirs(THUMBS, exist_ok=True)
+        pb.savev(cached, "png", [], [])
+        return cached
+    except (GLib.Error, OSError):
+        return None
+
+
+def bayer(x, y):
+    """8x8 ordered-dither threshold in (0, 1), same pattern as the shaders."""
+    x, y = x & 7, y & 7
+    a = x ^ y
+    v = ((a & 1) << 5) | ((x & 1) << 4) | ((a & 2) << 2) | ((x & 2) << 1) | ((a & 4) >> 1) | ((x & 4) >> 2)
+    return (v + 0.5) / 64.0
+
+
+class DitherTitle(Gtk.DrawingArea):
+    """The word drawn in 2 px cells: solid at the top, breaking into a Bayer dither at the bottom."""
+    CELL = 2
+    SIZE = 40
+
+    def __init__(self, text, fg):
+        super().__init__(margin_start=24, margin_end=24)
+        self.fg = tuple(int(fg[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        self.cells, w, h = self.render(text)
+        self.set_content_width(w)
+        self.set_content_height(h)
+        self.set_draw_func(self.draw)
+
+    def render(self, text):
+        probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1))
+        probe.select_font_face("Terminess Nerd Font", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        probe.set_font_size(self.SIZE)
+        ext = probe.text_extents(text)
+        w, h = int(ext.width) + 4, int(ext.height) + 4
+        surf = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+        cr = cairo.Context(surf)
+        cr.select_font_face("Terminess Nerd Font", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(self.SIZE)
+        cr.move_to(2 - ext.x_bearing, 2 - ext.y_bearing)
+        cr.show_text(text)
+        surf.flush()
+        data, stride = surf.get_data(), surf.get_stride()
+        c = self.CELL
+        cells = []
+        for cy in range(h // c):
+            # density: solid down to 20 % of the height, then thinning to ~8 % at the bottom
+            t = (cy * c) / h
+            density = 1.0 if t < 0.2 else 1.0 - 0.92 * (t - 0.2) / 0.8
+            for cx in range(w // c):
+                if data[(cy * c + c // 2) * stride + cx * c + c // 2] > 110 and bayer(cx, cy) < density:
+                    cells.append((cx * c, cy * c))
+        return cells, w, h
+
+    def set_colour(self, fg):
+        self.fg = tuple(int(fg[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        self.queue_draw()
+
+    def draw(self, area, cr, w, h):
+        cr.set_source_rgb(*self.fg)
+        for x, y in self.cells:
+            cr.rectangle(x, y, self.CELL, self.CELL)
+        cr.fill()
+
+
+class Settings(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="dithershell")
+        self.syncing = False  # set while a switch is moved from code, not by a click
+        self.set_default_size(980, 680)
+        self.theme_name, bg, fg, dark = theme_colours()
+
+        self.css = Gtk.CssProvider()
+        self.css.load_from_string(CSS % dict(bg=bg, fg=fg, dark=dark))
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        root = Gtk.Box()
+        root.add_css_class("ds")
+        self.set_child(root)
+
+        # left: the title and the sections
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        side.add_css_class("ds-side")
+        self.title_art = DitherTitle("dithershell", fg)
+        side.append(self.title_art)
+        self.subtitle = self.label("theme: %s" % self.theme_name if self.theme_name else "", "ds-sub")
+        side.append(self.subtitle)
+        self.nav = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.nav.add_css_class("ds-nav")
+        side.append(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.nav))
+        root.append(side)
+
+        # right: the selected section
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE, hexpand=True)
+        root.append(self.stack)
+
+        # quick (the top-right corner's menu)
+        self.group("quick")
+        page = self.page("toggles", "toggles", "The quick switches, also in the top-right corner's menu.")
+        self.switch_row(page, "caffeine", "keep the screen from locking and the machine from sleeping",
+                        run(SCRIPTS + "/caffeine", "status") == "on", self.on_caffeine)
+        self.switch_row(page, "do not disturb", "hide notification popups (they still collect)",
+                        run(SCRIPTS + "/dnd", "status") == "on", self.on_dnd)
+
+        page = self.page("theme", "theme", "Colours for everything: Hyprland, the bar, menus, terminals, "
+                                           "apps, Firefox and the lock screen.")
+        self.theme_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8)
+        page.append(self.theme_box)
+        self.theme_note = self.label("", "ds-note")
+        page.append(self.theme_note)
+        self.fill_themes()
+
+        page = self.page("wallpaper", "wallpaper", "The desktop wallpaper, from %s." % WALLDIR.replace(HOME, "~"))
+        self.desk_flow = self.wallpaper_grid(page, DESKTOP_LINK, match=False)
+
+        # look
+        self.group("look")
+        self.lock_note = Gtk.Label(xalign=0, wrap=True)
+        self.lock_note.add_css_class("ds-note")
+        page = self.page("effects", "effects", "dithershell draws fades as an 8x8 ordered dither, like the wallpapers.")
+        self.switch_row(page, "dither fades", "windows, menus and popups build in and dissolve out as a dither "
+                                              "instead of fading smoothly",
+                        run("dithershell-dither", "status") == "on", self.on_fades)
+        self.switch_row(page, "lock screen dither", "the lock screen builds in and dissolves out too. This is a "
+                                                    "small Hyprland plugin, rebuilt automatically after Hyprland updates",
+                        run("dithershell-lockfade", "status") == "on", self.on_lockfade)
+        page.append(self.lock_note)
+
+        page = self.page("lock", "lock screen", "The lock screen's wallpaper. \"match desktop\" follows the desktop wallpaper.")
+        self.lock_flow = self.wallpaper_grid(page, LOCK_LINK, match=True)
+
+        page = self.page("bar", "bar", "Hide or show the bar at the bottom of the screen.")
+        self.button_row(page, "toggle bar", lambda *_: run("pkill", "-USR1", "-x", "waybar"))
+
+        page = self.page("qt", "qt theme", "Qt apps get dithershell's colours through qt6ct; open it to change "
+                                           "the style, fonts or icons.")
+        self.button_row(page, "open qt6ct", lambda *_: launch("qt6ct"))
+
+        # system (the bottom-right corner's menu)
+        self.group("system")
+        page = self.page("devices", "devices", "Settings apps, also in the bottom-right corner's menu.")
+        for name, note, cmd in (("wi-fi", "networks and connections", "nm-connection-editor"),
+                                ("bluetooth", "pair and connect devices", "blueman-manager"),
+                                ("displays", "monitor layout, resolution and scale (saved to monitors.lua)", "nwg-displays"),
+                                ("audio", "outputs, inputs and per-app volume", "pavucontrol"),
+                                ("hyprland settings", "Hyprland's own options (HyprMod)", "hyprmod")):
+            self.app_row(page, name, note, cmd)
+
+        page = self.page("session", "session", "Every action asks again first.")
+        self.confirm = Gtk.Box(spacing=10, margin_top=12, visible=False)
+        for name, cmd in (("lock", ["loginctl", "lock-session"]),
+                          ("sleep", ["systemctl", "suspend-then-hibernate"]),
+                          ("log out", ["loginctl", "terminate-session", os.environ.get("XDG_SESSION_ID", "")]),
+                          ("restart", ["systemctl", "reboot"]),
+                          ("shut down", ["systemctl", "poweroff"])):
+            b = Gtk.Button(label=name, halign=Gtk.Align.START, margin_top=4)
+            b.set_size_request(180, -1)
+            b.connect("clicked", lambda _b, n=name, c=cmd: self.ask(n, c))
+            page.append(b)
+        page.append(self.confirm)
+
+        self.nav.connect("row-selected", lambda lb, row: row and self.stack.set_visible_child_name(row.ds_page))
+        self.nav.select_row(self.nav.get_row_at_index(1))
+
+        esc = Gtk.EventControllerKey()
+        esc.connect("key-pressed", lambda c, k, *_: (self.close(), True)[1] if k == Gdk.KEY_Escape else False)
+        self.add_controller(esc)
+
+    def show_page(self, key):
+        row = self.nav.get_first_child()
+        while row:
+            if getattr(row, "ds_page", None) == key:
+                self.nav.select_row(row)
+                return
+            row = row.get_next_sibling()
+
+    # widgets
+    def label(self, text, cls=None):
+        l = Gtk.Label(label=text, xalign=0)
+        if cls:
+            l.add_css_class(cls)
+        return l
+
+    def group(self, title):
+        """A small heading in the sidebar (not selectable)."""
+        row = Gtk.ListBoxRow(selectable=False, activatable=False)
+        row.add_css_class("ds-group")
+        row.set_child(self.label(title))
+        self.nav.append(row)
+
+    def page(self, key, title, intro):
+        """A section: a row in the sidebar and a scrollable page on the right."""
+        row = Gtk.ListBoxRow()
+        row.set_child(self.label(title))
+        row.ds_page = key
+        self.nav.append(row)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.add_css_class("ds-page")
+        box.append(self.label(title, "ds-heading"))
+        intro_l = self.label(intro, "ds-note")
+        intro_l.set_wrap(True)
+        box.append(intro_l)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=box)
+        self.stack.add_named(scroll, key)
+        return box
+
+    def button_row(self, parent, text, cb):
+        b = Gtk.Button(label=text, halign=Gtk.Align.START, margin_top=8)
+        b.connect("clicked", cb)
+        parent.append(b)
+
+    def text_block(self, title, note):
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        text.append(self.label(title))
+        note_l = self.label(note, "ds-note")
+        note_l.set_wrap(True)
+        text.append(note_l)
+        return text
+
+    def switch_row(self, parent, title, note, active, cb):
+        row = Gtk.Box(spacing=12)
+        row.add_css_class("ds-row")
+        sw = Gtk.Switch(active=active, valign=Gtk.Align.CENTER)
+        sw.connect("state-set", lambda w, state: True if self.syncing else cb(w, state))
+        row.append(self.text_block(title, note))
+        row.append(sw)
+        parent.append(row)
+        return sw
+
+    def app_row(self, parent, title, note, cmd):
+        row = Gtk.Box(spacing=12)
+        row.add_css_class("ds-row")
+        row.append(self.text_block(title, note if shutil.which(cmd) else note + " (%s isn't installed)" % cmd))
+        b = Gtk.Button(label="open", valign=Gtk.Align.CENTER, sensitive=bool(shutil.which(cmd)))
+        b.connect("clicked", lambda *_: launch(cmd))
+        row.append(b)
+        parent.append(row)
+
+    # switches
+    def in_background(self, cmd, done):
+        def work():
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            GLib.idle_add(done, r.returncode == 0)
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_state(self, sw, on):
+        self.syncing = True
+        sw.set_active(on)
+        sw.set_state(on)
+        self.syncing = False
+
+    def switch_command(self, sw, cmd, status, before=None, after=None):
+        """Run cmd off the UI thread; the switch then shows what status reports."""
+        sw.set_sensitive(False)
+        if before:
+            before()
+
+        def done(ok):
+            sw.set_sensitive(True)
+            self.show_state(sw, run(*status) == "on")
+            if after:
+                after(ok)
+        self.in_background(cmd, done)
+        return True  # the switch follows the command, not the click
+
+    def on_caffeine(self, sw, state):
+        return self.switch_command(sw, [SCRIPTS + "/caffeine", "on" if state else "off"], [SCRIPTS + "/caffeine", "status"])
+
+    def on_dnd(self, sw, state):
+        if (run(SCRIPTS + "/dnd", "status") == "on") == state:
+            return False
+        return self.switch_command(sw, [SCRIPTS + "/dnd", "toggle"], [SCRIPTS + "/dnd", "status"])
+
+    def on_fades(self, sw, state):
+        return self.switch_command(sw, ["dithershell-dither", "on" if state else "off"], ["dithershell-dither", "status"])
+
+    def on_lockfade(self, sw, state):
+        return self.switch_command(
+            sw, ["dithershell-lockfade", "on" if state else "off"], ["dithershell-lockfade", "status"],
+            before=lambda: state and self.lock_note.set_text(
+                "turning on (builds the plugin first if Hyprland changed, about 30 s)..."),
+            after=lambda ok: self.lock_note.set_text("" if ok else "didn't work: see ~/.local/share/dithershell/build.log"))
+
+    # theme
+    def fill_themes(self):
+        child = self.theme_box.get_first_child()
+        while child:
+            self.theme_box.remove(child)
+            child = self.theme_box.get_first_child()
+        names = subprocess.run(
+            ["lua", "-e", 'for _, n in ipairs(dofile(os.getenv("THEME")).themes) do print(n) end'],
+            capture_output=True, text=True, env={**os.environ, "THEME": THEME}, stdin=subprocess.DEVNULL,
+        ).stdout.split()
+        for n in names:
+            b = Gtk.Button(label=n, halign=Gtk.Align.START)
+            b.set_size_request(220, -1)
+            if n == self.theme_name:
+                b.add_css_class("ds-current")
+            b.connect("clicked", lambda _b, n=n: self.set_theme(n))
+            self.theme_box.append(b)
+
+    def set_theme(self, name):
+        if name == self.theme_name:
+            return
+        self.theme_note.set_text("applying %s..." % name)
+        target = os.path.realpath(THEME)  # a link into the repo: edit the file, keep the link
+
+        def work():
+            with open(target) as f:
+                src = f.read()
+            src = re.sub(r'^local theme *= *"[^"]*"', 'local theme = "%s"' % name, src, count=1, flags=re.M)
+            with open(target, "w") as f:
+                f.write(src)
+            subprocess.run(["hyprctl", "reload"], capture_output=True)  # look.lua re-runs theme.apply()
+            subprocess.run(["pkill", "-x", "waybar"])
+            launch("waybar")
+            GLib.idle_add(self.restyle)
+        threading.Thread(target=work, daemon=True).start()
+
+    def restyle(self):
+        self.theme_name, bg, fg, dark = theme_colours()
+        self.css.load_from_string(CSS % dict(bg=bg, fg=fg, dark=dark))
+        self.title_art.set_colour(fg)
+        self.subtitle.set_text("theme: %s" % self.theme_name)
+        self.theme_note.set_text("")
+        self.fill_themes()
+
+    # session
+    def ask(self, name, cmd):
+        child = self.confirm.get_first_child()
+        while child:
+            self.confirm.remove(child)
+            child = self.confirm.get_first_child()
+        self.confirm.append(self.label("really %s?" % name))
+        cancel = Gtk.Button(label="cancel")
+        cancel.connect("clicked", lambda *_: self.confirm.set_visible(False))
+        yes = Gtk.Button(label="yes, %s" % name)
+        yes.connect("clicked", lambda *_: (self.confirm.set_visible(False), launch(*cmd)))
+        self.confirm.append(cancel)
+        self.confirm.append(yes)
+        self.confirm.set_visible(True)
+        cancel.grab_focus()
+
+    # wallpapers
+    def current(self, link, match):
+        try:
+            target = os.readlink(link)
+        except OSError:
+            return MATCH if match else None
+        return MATCH if (match and target == "wallpaper") else os.path.realpath(link)
+
+    def wallpaper_grid(self, parent, link, match):
+        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                           min_children_per_line=2, max_children_per_line=6,
+                           row_spacing=4, column_spacing=4, valign=Gtk.Align.START)
+        flow.ds_link, flow.ds_match = link, match
+        flow.connect("child-activated", self.on_wallpaper)
+        parent.append(flow)
+        try:
+            files = sorted((f for f in os.listdir(WALLDIR) if f.lower().endswith(IMAGE_EXT)), key=natural)
+        except OSError:
+            files = []
+        entries = [(f, os.path.join(WALLDIR, f)) for f in files]
+        if match:
+            entries.insert(0, (MATCH, os.path.realpath(DESKTOP_LINK)))
+        cur = self.current(link, match)
+        tiles = []
+        for name, path in entries:
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            pic = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.COVER)
+            pic.set_size_request(THUMB_W, THUMB_H)
+            tile.append(pic)
+            cap = Gtk.Label(label=name, ellipsize=3, max_width_chars=22)
+            cap.add_css_class("ds-note")
+            tile.append(cap)
+            child = Gtk.FlowBoxChild(child=tile)
+            child.ds_value = MATCH if name == MATCH else path
+            child.ds_pic = pic
+            if child.ds_value == cur:
+                child.add_css_class("ds-current")
+            flow.append(child)
+            tiles.append((pic, path))
+        self.load_thumbs(tiles)
+        return flow
+
+    def load_thumbs(self, tiles):
+        def work():
+            for pic, path in tiles:
+                thumb = load_thumb(path)
+                if thumb:
+                    GLib.idle_add(lambda p=pic, t=thumb: p.set_paintable(Gdk.Texture.new_from_filename(t)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_wallpaper(self, flow, child):
+        link = flow.ds_link
+        target = "wallpaper" if child.ds_value == MATCH else child.ds_value
+        tmp = link + ".new"
+        try:
+            if os.path.lexists(tmp):
+                os.remove(tmp)
+            os.symlink(target, tmp)
+            os.replace(tmp, link)
+        except OSError:
+            return
+        c = flow.get_first_child()
+        while c:
+            c.remove_css_class("ds-current")
+            c = c.get_next_sibling()
+        child.add_css_class("ds-current")
+        if link == DESKTOP_LINK:
+            subprocess.run(["pkill", "-x", "swaybg"])
+            launch("swaybg", "-m", "fill", "-i", DESKTOP_LINK)
+            # the lock screen's "match desktop" tile shows the desktop wallpaper
+            first = self.lock_flow.get_first_child()
+            if first is not None and first.ds_value == MATCH:
+                self.load_thumbs([(first.ds_pic, os.path.realpath(DESKTOP_LINK))])
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="dithershell.settings")
+
+    def do_activate(self):
+        win = self.get_active_window() or Settings(self)
+        if len(sys.argv) > 1:
+            win.show_page(sys.argv[1])
+        win.present()
+
+
+if __name__ == "__main__":
+    App().run(None)

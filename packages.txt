@@ -44,6 +44,10 @@ bluez-utils
 python-gobject
 gtk3
 gtk-layer-shell
+
+# settings window (bin/dithershell-settings)
+gtk4
+python-cairo
 lua
 
 # system menu (bottom-right corner) and tray

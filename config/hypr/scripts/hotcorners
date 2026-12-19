@@ -5,6 +5,10 @@ Each corner is a tiny invisible layer-shell surface (GTK layer-shell), so nothin
 polls the cursor. It sits on the "overlay" layer so the bar can never cover it
 (on "top", a waybar started later stacks above it). Corners do nothing while the
 focused window is fullscreen (games, videos) or while a mouse button is held.
+A menu a corner opened closes again once the pointer has moved away from it: out of
+the corner's menu area (MENU_AREA, plus MARGIN) for LEAVE ms. rofi draws its box
+inside a full-screen layer, so the area is a fixed size around where the menu sits.
+Submenus the menu opens (theme picker, session menu) are left alone.
 Started from hyprland/look.lua at login; restart it with:
     pkill -f scripts/hotcorners; setsid -f ~/.config/hypr/scripts/hotcorners
 """
@@ -26,8 +30,17 @@ CORNERS = {
     "top-right": f"pkill -x rofi || {SCRIPTS}/settings-menu",
     "bottom-right": f"pkill -x rofi || {SCRIPTS}/system-menu",
 }
+# corner -> (width, height) of the area its menu covers, measured from the corner:
+# quick settings is 560 px wide, 20 px in; the system menu 320 px, above the bar
+MENU_AREA = {
+    "top-right": (600, 270),
+    "bottom-right": (360, 330),
+}
 SIZE = 2      # px; small enough not to eat clicks on the bar's last pixel
 DWELL = 150   # ms the pointer has to stay in the corner
+MARGIN = 40   # px around the corner+menu box that still counts as "at the menu"
+LEAVE = 300   # ms outside that box before the menu closes
+POLL = 100    # ms between pointer checks while a menu is open
 
 EDGES = {
     "top": GtkLayerShell.Edge.TOP,
@@ -46,6 +59,9 @@ class Corner(Gtk.Window):
         self.timer = None
         self.inside = False  # pointer is over this corner
         self.armed = True    # off after firing, until the menu is gone and the pointer left
+        self.monitor = monitor
+        self.corner = corner
+        self.away = 0        # ms the pointer has been away from the open menu
 
         GtkLayerShell.init_for_window(self)
         GtkLayerShell.set_namespace(self, "hotcorner")
@@ -98,7 +114,46 @@ class Corner(Gtk.Window):
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # give rofi a second to appear, then check every 250 ms until re-armed
         GLib.timeout_add(1000, lambda: GLib.timeout_add(250, self.rearm) and False)
+        self.away = 0
+        self.waited = 0      # ms spent waiting for the menu to appear
+        self.menu_pid = None # rofi process of this corner's menu, once it is up
+        GLib.timeout_add(POLL, self.watch_menu)
         return False
+
+    def menu_area(self):
+        """x0, y0, x1, y1 of this corner's menu area, plus MARGIN (layout coordinates)."""
+        g = self.monitor.get_geometry()
+        w, h = MENU_AREA.get(self.corner, (400, 300))
+        x0 = g.x + g.width - w if "right" in self.corner else g.x
+        y0 = g.y + g.height - h if "bottom" in self.corner else g.y
+        return x0 - MARGIN, y0 - MARGIN, x0 + w + MARGIN, y0 + h + MARGIN
+
+    def watch_menu(self):
+        """Polled while the menu this corner opened is up: close it once the pointer
+        has been out of the menu area for LEAVE ms. Stops when that menu is gone."""
+        pids = rofi_pids()
+        if self.menu_pid is None:
+            if not pids:
+                self.waited += POLL  # rofi takes a moment to appear
+                return self.waited < 1000
+            self.menu_pid = pids[0]
+        elif self.menu_pid not in pids:
+            return False             # that menu is gone; a submenu that replaced it is left alone
+        pos = cursor()
+        if pos is None:
+            return True
+        x0, y0, x1, y1 = self.menu_area()
+        if x0 <= pos[0] <= x1 and y0 <= pos[1] <= y1:
+            self.away = 0
+        else:
+            self.away += POLL
+            if self.away >= LEAVE:
+                try:
+                    os.kill(self.menu_pid, 15)
+                except OSError:
+                    pass
+                return False
+        return True
 
     def rearm(self):
         """Polled while disarmed: arm again once the menu is gone and the pointer is
@@ -116,6 +171,24 @@ def fullscreen():
         return json.loads(out or "{}").get("fullscreen", 0) not in (0, False)
     except (subprocess.SubprocessError, ValueError):
         return False
+
+
+def hypr_json(*args):
+    try:
+        out = subprocess.run(["hyprctl", *args, "-j"], capture_output=True, text=True, timeout=1).stdout
+        return json.loads(out or "null")
+    except (subprocess.SubprocessError, ValueError):
+        return None
+
+
+def cursor():
+    pos = hypr_json("cursorpos")
+    return (pos["x"], pos["y"]) if pos else None
+
+
+def rofi_pids():
+    out = subprocess.run(["pgrep", "-x", "rofi"], capture_output=True, text=True).stdout
+    return [int(p) for p in out.split()]
 
 
 def menu_open():

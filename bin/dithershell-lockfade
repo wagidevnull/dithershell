@@ -1,0 +1,67 @@
+#!/bin/sh
+# The lock-screen dither (Hyprland plugin in ~/dithershell/plugin): the lock screen
+# builds in and dissolves out instead of popping.
+#
+#   dithershell-lockfade build    compile it against the installed Hyprland
+#   dithershell-lockfade load     load it (rebuilds first if Hyprland changed)
+#   dithershell-lockfade unload
+#   dithershell-lockfade on|off   turn it on / off (remembered; off = stock lock screen)
+#   dithershell-lockfade login    `load`, unless turned off (run at login)
+#   dithershell-lockfade status
+#   dithershell-lockfade remove   unload and delete the build
+#
+# A plugin is built for one exact Hyprland build. `load` compares the running
+# Hyprland's commit with the one it was built for and rebuilds when they differ
+# (about 30 s; needs gcc, make, pkg-config and Hyprland's headers). If a build fails,
+# the lock screen just stays stock.
+
+src="$(dirname "$(readlink -f "$0")")/../plugin"
+out="${XDG_DATA_HOME:-$HOME/.local/share}/dithershell"
+so="$out/dithershell-lockfade.so"
+stamp="$out/dithershell-lockfade.hyprland"
+off="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell/off-lockfade"   # look.lua reads this too
+
+hypr_commit() { Hyprland --version 2>/dev/null | sed -n 's/.* at commit \([0-9a-f]*\).*/\1/p' | head -n1; }
+
+build() {
+    mkdir -p "$out"
+    if ! make -s -C "$src" clean all >"$out/build.log" 2>&1; then
+        notify-send -u critical -a dithershell "Lock screen dither: build failed" "see $out/build.log" 2>/dev/null
+        echo "build failed, see $out/build.log" >&2
+        return 1
+    fi
+    cp "$src/dithershell-lockfade.so" "$so" && hypr_commit >"$stamp"
+    make -s -C "$src" clean
+    echo "built for Hyprland $(cat "$stamp")"
+}
+
+loaded() { hyprctl plugin list 2>/dev/null | grep -q 'dithershell-lockfade'; }
+
+load() {
+    loaded && return 0
+    if [ ! -f "$so" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$(hypr_commit)" ]; then
+        build || return 1
+    fi
+    hyprctl plugin load "$so"
+}
+
+case "$1" in
+    build) build ;;
+    load) load ;;
+    login) [ -e "$off" ] || load ;;
+    on)
+        rm -f "$off"
+        load && hyprctl reload >/dev/null ;;   # look.lua: hyprlock's own fade off
+    off)
+        touch "$off"
+        loaded && hyprctl plugin unload "$so"
+        hyprctl reload >/dev/null ;;           # look.lua: hyprlock's own fade back
+    status) if loaded; then echo on; else echo off; fi ;;
+    unload) loaded && hyprctl plugin unload "$so" ;;
+    remove)
+        loaded && hyprctl plugin unload "$so"
+        rm -f "$so" "$stamp"
+        hyprctl reload >/dev/null   # look.lua: hyprlock gets its own fade back
+        echo "removed" ;;
+    *) sed -n '2,16s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

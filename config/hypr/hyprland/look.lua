@@ -311,6 +311,10 @@ message { border: 2px 0 0 0; border-color: @fg; padding: 6px 0 0 0; }
 -- Lock screen (hyprlock) and idle (hypridle)
 ----------------------------------------------------------------------------
 local function rgba(hex, a) return "rgba(" .. hex:sub(2) .. (a or "ff") .. ")" end
+-- lock screen dither (bin/dithershell-lockfade, a Hyprland plugin): built = in use
+local lockfade = io.open((os.getenv("XDG_DATA_HOME") or home .. "/.local/share") .. "/dithershell/dithershell-lockfade.so") ~= nil
+    and io.open(home .. "/.config/dithershell/off-lockfade") == nil
+
 -- lock screen wallpaper: its own link (settings menu > lock screen wallpaper);
 -- starts out matching the desktop (a relative link to the desktop's link)
 os.execute('l="' .. home .. '/.config/dithershell/lock-wallpaper"; [ -e "$l" ] || [ -L "$l" ] || ln -s wallpaper "$l"')
@@ -396,7 +400,13 @@ input-field {
 }
 ]]):gsub("@(%u+)@", {
     BG = rgba(c.bg), FG = rgba(c.fg), RED = rgba(c.red),
-}))
+}) .. (lockfade and [[
+
+# the lockfade plugin fades the lock screen (as a dither); hyprlock's own fade would stack on it
+animations {
+    enabled = false
+}
+]] or ""))
 
 -- dithershell-lock runs hyprlock and builds the windows back in on unlock
 write(home .. "/.config/hypr/hypridle.conf", "# Written by ~/.config/hypr/hyprland/look.lua. Edits are overwritten.\n" .. [[
@@ -421,5 +431,6 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("mako")
     hl.exec_cmd("hypridle")
     hl.exec_cmd(home .. "/.config/hypr/scripts/hotcorners") -- top-right settings, bottom-right system
-    hl.exec_cmd(home .. "/.local/bin/dithershell-dither on")   -- fades build in / dissolve out as a dither
+    hl.exec_cmd(home .. "/.local/bin/dithershell-dither login")   -- fades build in / dissolve out as a dither
+    hl.exec_cmd(home .. "/.local/bin/dithershell-lockfade login") -- lock screen too (rebuilds after Hyprland updates)
 end)
