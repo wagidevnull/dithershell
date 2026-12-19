@@ -442,7 +442,7 @@ shape {
 label {
     text = cmd[update:1000] date +']] .. (clock12 and "%-I:%M %p" or "%H:%M") .. [['
     color = @FG@
-    font_family = Terminus Bold
+    font_family = Terminess Nerd Font Bold
     font_size = 48
     position = 0, 45
     halign = center
@@ -451,7 +451,7 @@ label {
 label {
     text = cmd[update:60000] date +'%a %b %d'
     color = @FG@
-    font_family = Terminus
+    font_family = Terminess Nerd Font
     font_size = 14
     position = 0, 0
     halign = center
@@ -468,7 +468,7 @@ input-field {
     check_color = @FG@
     fail_color = @RED@
     capslock_color = @FG@
-    font_family = Terminus
+    font_family = Terminess Nerd Font
     placeholder_text = password
     fail_text = $FAIL
     dots_rounding = 0
