@@ -46,7 +46,7 @@ local launcher_default = normalise_keybind("SUPER + SUPER_L")
 create_bind(
     vars.kbLauncher,
     -- apps, plus typed commands (/theme, /wallpaper, /settings: scripts/launcher-commands)
-    hl.dsp.exec_cmd("pkill -x rofi || rofi -show combi -modi 'combi,cmd:" .. os.getenv("HOME") ..
+    hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || rofi -show combi -modi 'combi,cmd:" .. os.getenv("HOME") ..
         "/.config/hypr/scripts/launcher-commands' -combi-modes 'cmd,drun' -combi-display-format '{text}' -display-combi run"),
     function(key)
         return normalise_keybind(key) == launcher_default and release or nil
@@ -57,14 +57,14 @@ create_bind(
 create_bind(vars.kbSession, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/session-menu"))
 create_bind(vars.kbShowSidebar, hl.dsp.exec_cmd("makoctl restore")) -- bring back the last notification
 create_bind(vars.kbClearNotifs, hl.dsp.exec_cmd("makoctl dismiss --all"), locked)
-create_bind(vars.kbShowPanels, hl.dsp.exec_cmd("pkill -USR1 -x waybar")) -- toggle the bar
+create_bind(vars.kbShowPanels, hl.dsp.exec_cmd("pkill -u $(id -u) -USR1 -x waybar")) -- toggle the bar
 create_bind(vars.kbLock, hl.dsp.exec_cmd("loginctl lock-session"))
 
 -- Restore lock
 create_bind(vars.kbRestoreLock, hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
 
 -- Kill/restart the bar
-create_bind("CTRL + SUPER + SHIFT + R", hl.dsp.exec_cmd("pkill -x waybar"), release)
+create_bind("CTRL + SUPER + SHIFT + R", hl.dsp.exec_cmd("pkill -u $(id -u) -x waybar"), release)
 create_bind("CTRL + SUPER + ALT + R", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/restart-bar"), release)
 
 for i = 1, 10 do
@@ -136,7 +136,7 @@ create_bind(vars.kbWindowBorderedFullscreen, hl.dsp.window.fullscreen({ mode = "
 create_bind(vars.kbToggleWindowFloating, hl.dsp.window.float())
 -- closes an open rofi menu first (it has the keyboard, so this would otherwise close
 -- the window behind it), else the focused window
-create_bind(vars.kbCloseWindow, hl.dsp.exec_cmd("pkill -x rofi || hyprctl dispatch 'hl.dsp.window.close()'"))
+create_bind(vars.kbCloseWindow, hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || hyprctl dispatch 'hl.dsp.window.close()'"))
 
 -- Special workspace toggles
 create_bind(vars.kbSpecialWs, fn.toggle("specialws"))
@@ -194,9 +194,9 @@ create_bind(
 create_bind(vars.kbSleep, hl.dsp.exec_cmd(vars.sleepGestureCmd), locked)
 
 -- Clipboard and emoji picker
-create_bind(vars.kbClipboard, hl.dsp.exec_cmd("pkill -x rofi || cliphist list | rofi -dmenu -p clipboard -display-columns 2 | cliphist decode | wl-copy"))
-create_bind(vars.kbClipboardDel, hl.dsp.exec_cmd("pkill -x rofi || cliphist list | rofi -dmenu -p delete -display-columns 2 | cliphist delete"))
-create_bind(vars.kbEmoji, hl.dsp.exec_cmd("pkill -x rofi || rofi -modi emoji -show emoji"))
+create_bind(vars.kbClipboard, hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || cliphist list | rofi -dmenu -p clipboard -display-columns 2 | cliphist decode | wl-copy"))
+create_bind(vars.kbClipboardDel, hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || cliphist list | rofi -dmenu -p delete -display-columns 2 | cliphist delete"))
+create_bind(vars.kbEmoji, hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || rofi -modi emoji -show emoji"))
 create_bind(
     vars.kbClipboardPasteLatest,
     hl.dsp.exec_cmd('sleep 0.5s && ydotool type -d 1 "$(cliphist list | head -1 | cliphist decode)"'),

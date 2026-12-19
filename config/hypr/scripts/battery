@@ -60,7 +60,7 @@ while :; do
     if [ $((n % 4)) -eq 0 ]; then  # re-read the battery once a second
         poll
         if [ "$status" = Charging ] && [ -n "$last" ] && [ "$last" != Charging ] && [ -z "$DS_BATTERY_POPUP" ]; then
-            pgrep -f scripts/battery-popup >/dev/null || setsid -f "${0%/*}/battery-popup" >/dev/null 2>&1
+            pgrep -u $(id -u) -f scripts/battery-popup >/dev/null || setsid -f "${0%/*}/battery-popup" >/dev/null 2>&1
         fi
         last=$status
     fi

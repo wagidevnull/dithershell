@@ -443,8 +443,12 @@ class Settings(Gtk.ApplicationWindow):
 
         page = self.page("wallpaper", "wallpaper", WALLDIR.replace(HOME, "~"))
         pal_on = run("dithershell-wallpaper", "palettize", "status") == "on"
-        self.pal_switch = self.switch_row(page, "palettize", "recolour the wallpaper to the theme",
-                                          pal_on, self.on_palettize)
+        have_pal = bool(shutil.which("palettize"))
+        self.pal_switch = self.switch_row(
+            page, "palettize", "recolour the wallpaper to the theme" if have_pal else
+            "needs palettize: github.com/wagidevnull/palettize (install.sh offers it)",
+            pal_on and have_pal, self.on_palettize)
+        self.pal_switch.set_sensitive(have_pal)
         mode_row = Gtk.Box(spacing=12)
         mode_row.append(self.label("style", "ds-note"))
         self.pal_mode = Gtk.DropDown.new_from_strings(list(PAL_MODES))
@@ -485,7 +489,7 @@ class Settings(Gtk.ApplicationWindow):
         self.lock_flow = self.wallpaper_grid(page, LOCK_LINK, match=True)
 
         page = self.page("bar", "bar")
-        self.button_row(page, "toggle bar", lambda *_: run("pkill", "-USR1", "-x", "waybar"))
+        self.button_row(page, "toggle bar", lambda *_: run("pkill", "-u", str(os.getuid()), "-USR1", "-x", "waybar"))
         self.sub_heading(page, "position")
         row = Gtk.Box(spacing=8, margin_top=4)
         self.bar_buttons = {}

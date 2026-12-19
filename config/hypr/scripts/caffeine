@@ -15,14 +15,14 @@ on() {
     running && return
     setsid -f sh -c 'echo $$ > "$1"; exec systemd-inhibit --what=idle:sleep --who=caffeine \
         --why="caffeine switch" --mode=block sleep infinity' sh "$pidfile" >/dev/null 2>&1
-    sleep 0.2; pkill -RTMIN+9 -x waybar
+    sleep 0.2; pkill -u $(id -u) -RTMIN+9 -x waybar
     notify-send -a Caffeine "Caffeine on" "The screen will not lock or sleep" 2>/dev/null
 }
 
 off() {
     running && kill "$(cat "$pidfile")"
     rm -f "$pidfile"
-    pkill -RTMIN+9 -x waybar
+    pkill -u $(id -u) -RTMIN+9 -x waybar
     notify-send -a Caffeine "Caffeine off" "Normal lock and sleep" 2>/dev/null
 }
 

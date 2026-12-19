@@ -1,4 +1,4 @@
--- Hyprland colour names (from caelestia's Material scheme) mapped onto the dithershell
+-- Hyprland colour names (Material-style scheme names) mapped onto the dithershell
 -- theme in ~/.config/dithershell/theme.lua. Values are hex without '#'.
 local c = dofile(os.getenv("HOME") .. "/.config/dithershell/theme.lua").colors
 local function h(x) return x:sub(2) end

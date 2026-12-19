@@ -10,7 +10,7 @@ the corner's menu area (MENU_AREA, plus MARGIN) for LEAVE ms. rofi draws its box
 inside a full-screen layer, so the area is a fixed size around where the menu sits.
 Submenus the menu opens (theme picker, session menu) are left alone.
 Started from hyprland/look.lua at login; restart it with:
-    pkill -f scripts/hotcorners; setsid -f ~/.config/hypr/scripts/hotcorners
+    pkill -u $(id -u) -f scripts/hotcorners; setsid -f ~/.config/hypr/scripts/hotcorners
 """
 import json
 import os
@@ -27,8 +27,8 @@ SCRIPTS = os.path.expanduser("~/.config/hypr/scripts")
 
 # corner -> shell command. Corners left out do nothing.
 CORNERS = {
-    "top-right": f"pkill -x rofi || {SCRIPTS}/settings-menu",
-    "bottom-right": f"pkill -x rofi || {SCRIPTS}/system-menu",
+    "top-right": f"pkill -u $(id -u) -x rofi || {SCRIPTS}/settings-menu",
+    "bottom-right": f"pkill -u $(id -u) -x rofi || {SCRIPTS}/system-menu",
 }
 # corner -> (width, height) of the area its menu covers, measured from the corner:
 # quick settings is 560 px wide, 20 px in; the system menu 320 px, above the bar
@@ -187,12 +187,12 @@ def cursor():
 
 
 def rofi_pids():
-    out = subprocess.run(["pgrep", "-x", "rofi"], capture_output=True, text=True).stdout
+    out = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "rofi"], capture_output=True, text=True).stdout
     return [int(p) for p in out.split()]
 
 
 def menu_open():
-    return subprocess.run(["pgrep", "-x", "rofi"], stdout=subprocess.DEVNULL).returncode == 0
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "rofi"], stdout=subprocess.DEVNULL).returncode == 0
 
 
 windows = {}

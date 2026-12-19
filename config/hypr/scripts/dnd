@@ -17,7 +17,7 @@ case "${1:-toggle}" in
     toggle)
         was=$(status)
         makoctl mode -t do-not-disturb >/dev/null
-        pkill -RTMIN+9 -x waybar
+        pkill -u $(id -u) -RTMIN+9 -x waybar
         # turning it on hides popups, so only turning it off gets one
         [ "$was" = on ] && notify-send -a Notifications "Do not disturb off" 2>/dev/null
         exit 0 ;;

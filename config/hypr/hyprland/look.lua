@@ -289,9 +289,9 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 -- running waybar re-reads style.css on SIGUSR2 (config changes need a restart)
 if bar_config_changed then
     -- scripts/restart-bar: one restart at a time, and only one bar left running
-    os.execute("pgrep -x waybar >/dev/null && setsid -f " .. home .. "/.config/hypr/scripts/restart-bar >/dev/null 2>&1")
+    os.execute("pgrep -u $(id -u) -x waybar >/dev/null && setsid -f " .. home .. "/.config/hypr/scripts/restart-bar >/dev/null 2>&1")
 elseif style_changed then
-    os.execute("pkill -USR2 -x waybar >/dev/null 2>&1 &")
+    os.execute("pkill -u $(id -u) -USR2 -x waybar >/dev/null 2>&1 &")
 end
 
 ----------------------------------------------------------------------------
@@ -384,6 +384,10 @@ local function rgba(hex, a) return "rgba(" .. hex:sub(2) .. (a or "ff") .. ")" e
 -- lock screen dither (bin/dithershell-lockfade, a Hyprland plugin): built = in use
 local lockfade = io.open((os.getenv("XDG_DATA_HOME") or home .. "/.local/share") .. "/dithershell/dithershell-lockfade.so") ~= nil
     and io.open(home .. "/.config/dithershell/off-lockfade") == nil
+
+-- no wallpaper yet (fresh install): the one that ships with dithershell
+os.execute('w="' .. home .. '/.config/dithershell/wallpaper"; [ -e "$w" ] || { mkdir -p "${w%/*}"; ' ..
+    'ln -sfn "$(realpath -m "$(readlink -f "' .. home .. '/.config/hypr")/../../share/wallpapers/dithershell.png")" "$w"; }')
 
 -- lock screen wallpaper: its own link (settings menu > lock screen wallpaper);
 -- starts out matching the desktop (a relative link to the desktop's link)
@@ -499,7 +503,7 @@ listener {
 ]])
 
 ----------------------------------------------------------------------------
--- Session: the programs caelestia used to provide
+-- Session programs
 ----------------------------------------------------------------------------
 hl.on("hyprland.start", function()
     hl.exec_cmd("swaybg -m fill -i " .. home .. "/.config/dithershell/wallpaper")

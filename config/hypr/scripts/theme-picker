@@ -28,7 +28,7 @@ if [ "${ROFI_RETV:-0}" = 1 ] && [ -n "$1" ]; then
         if [ "$(cat /proc/$old/comm 2>/dev/null)" = rofi ]; then
             setsid -f rofi -show theme -modi "theme:$0" >/dev/null 2>&1
             i=0
-            while [ "$(pgrep -cx rofi)" -lt 2 ] && [ $i -lt 30 ]; do sleep 0.05; i=$((i + 1)); done
+            while [ "$(pgrep -u $(id -u) -cx rofi)" -lt 2 ] && [ $i -lt 30 ]; do sleep 0.05; i=$((i + 1)); done
             sleep 0.15  # let it map and take the keyboard
             kill "$old"
             exit 0

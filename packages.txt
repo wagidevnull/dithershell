@@ -50,6 +50,13 @@ gtk4
 python-cairo
 lua
 
+# lock screen dither plugin (plugin/, built at login against the installed Hyprland)
+base-devel
+
+# wallpaper recolouring: palettize (not packaged; install.sh offers to fetch it)
+# runs on ImageMagick 7
+imagemagick
+
 # system menu (bottom-right corner) and tray
 network-manager-applet
 nm-connection-editor

@@ -23,6 +23,13 @@ git clone https://github.com/wagidevnull/dithershell ~/dithershell
 Files already there are moved to `<name>.pre-dots`. Run it again any time.
 Then log in to Hyprland (or `hyprctl reload` if it is already running).
 
+It also offers to fetch [palettize](https://github.com/wagidevnull/palettize),
+which recolours wallpapers to the theme (settings > wallpaper). Everything else
+works without it.
+
+The first login shows the wallpaper in `share/wallpapers/`; pick your own in
+settings > wallpaper (images from `~/Pictures/Wallpapers`).
+
 ## Using it
 
 - **Theme**: pick `tokyonight`, `duo` or `sand` from the settings menu, or set
@@ -128,3 +135,7 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   put `<ID> <Text>` in `config/fish/banners/distros` and run `tools/make-banners`
   (needs figlet).
 - `hyprland/user.lua`: personal binds and overrides. `hyprland-gui.lua` is written by HyprMod.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

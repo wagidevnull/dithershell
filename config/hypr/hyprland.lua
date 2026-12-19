@@ -64,7 +64,7 @@ require("hyprland.rules")
 require("hyprland.gestures")
 require("hyprland.keybinds")
 
--- User configs (moved from ~/.config/caelestia/hypr-user.lua)
+-- User configs
 require("hyprland.user")
 
 -- HyprMod managed settings

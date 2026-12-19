@@ -1,10 +1,10 @@
 #!/bin/sh
-# Toggle screen recording with gpu-screen-recorder (replaces `caelestia record`).
+# Toggle screen recording with gpu-screen-recorder.
 #   record        whole screen
 #   record -s     with desktop sound
 #   record -r     drag a region with slurp
-if pgrep -x gpu-screen-recorder >/dev/null; then
-    pkill -INT -x gpu-screen-recorder
+if pgrep -u $(id -u) -x gpu-screen-recorder >/dev/null; then
+    pkill -u $(id -u) -INT -x gpu-screen-recorder
     notify-send -a Recorder "Recording saved" "~/Videos/Recordings"
     exit 0
 fi
