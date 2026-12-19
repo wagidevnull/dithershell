@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Draw the dithershell wordmark as SVG, the same way the settings window draws its
+title: the word in square cells, solid at the top and breaking into an 8x8 Bayer
+dither towards the bottom.
+
+    tools/make-logo        writes docs/logo-dark.svg and docs/logo-light.svg
+
+Needs python-cairo and the Terminess Nerd Font (ttf-terminus-nerd)."""
+import os
+import cairo
+
+TEXT = "dithershell"
+SIZE = 40          # font size in px, as in the settings window
+CELL = 2           # px per cell at that size
+SCALE = 4          # the SVG is drawn this many times bigger
+COLOURS = {"dark": "#d8ceb3", "light": "#1b2230"}   # sand's text and background
+
+
+def bayer(x, y):
+    x, y = x & 7, y & 7
+    a = x ^ y
+    v = ((a & 1) << 5) | ((x & 1) << 4) | ((a & 2) << 2) | ((x & 2) << 1) | ((a & 4) >> 1) | ((x & 4) >> 2)
+    return (v + 0.5) / 64.0
+
+
+def cells():
+    probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1))
+    probe.select_font_face("Terminess Nerd Font", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    probe.set_font_size(SIZE)
+    ext = probe.text_extents(TEXT)
+    w, h = int(ext.width) + 4, int(ext.height) + 4
+    surf = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+    cr = cairo.Context(surf)
+    cr.select_font_face("Terminess Nerd Font", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(SIZE)
+    cr.move_to(2 - ext.x_bearing, 2 - ext.y_bearing)
+    cr.show_text(TEXT)
+    surf.flush()
+    data, stride = surf.get_data(), surf.get_stride()
+    out = []
+    for cy in range(h // CELL):
+        t = (cy * CELL) / h
+        density = 1.0 if t < 0.2 else 1.0 - 0.92 * (t - 0.2) / 0.8
+        for cx in range(w // CELL):
+            if data[(cy * CELL + CELL // 2) * stride + cx * CELL + CELL // 2] > 110 and bayer(cx, cy) < density:
+                out.append((cx, cy))
+    return out, w // CELL, h // CELL
+
+
+def svg(on, cols, rows, colour):
+    # one path, each row's runs of cells merged into one rectangle
+    rows_of = {}
+    for x, y in on:
+        rows_of.setdefault(y, []).append(x)
+    d = []
+    for y, xs in sorted(rows_of.items()):
+        xs.sort()
+        start = prev = xs[0]
+        for x in xs[1:] + [None]:
+            if x is not None and x == prev + 1:
+                prev = x
+                continue
+            d.append(f"M{start} {y}h{prev - start + 1}v1h{start - prev - 1}z")
+            if x is not None:
+                start = prev = x
+    s = CELL * SCALE
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{cols * s}" height="{rows * s}" '
+            f'viewBox="0 0 {cols} {rows}" shape-rendering="crispEdges">'
+            f'<title>dithershell</title><path fill="{colour}" d="{"".join(d)}"/></svg>\n')
+
+
+if __name__ == "__main__":
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    on, cols, rows = cells()
+    os.makedirs(os.path.join(root, "docs"), exist_ok=True)
+    for name, colour in COLOURS.items():
+        path = os.path.join(root, "docs", f"logo-{name}.svg")
+        with open(path, "w") as f:
+            f.write(svg(on, cols, rows, colour))
+        print(path)

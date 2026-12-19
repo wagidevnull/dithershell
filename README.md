@@ -1,4 +1,9 @@
-# dithershell
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="dithershell" width="432">
+  </picture>
+</h1>
 
 retro inspired hyprland config
 
