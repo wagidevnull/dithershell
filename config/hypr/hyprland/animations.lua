@@ -16,7 +16,8 @@ hl.animation({ leaf = "layersOut", enabled = true, speed = 4, bezier = "emphasiz
 hl.animation({ leaf = "fadeLayers", enabled = true, speed = 5, bezier = "standard" })
 
 hl.animation({ leaf = "windowsIn", enabled = true, speed = 5, bezier = "emphasizedDecel" })
-hl.animation({ leaf = "windowsOut", enabled = true, speed = 3, bezier = "emphasizedAccel" })
+-- no zoom on close: the window only dissolves (the fade, drawn as a dither)
+hl.animation({ leaf = "windowsOut", enabled = true, speed = 3, bezier = "emphasizedAccel", style = "popin 100%" })
 hl.animation({ leaf = "windowsMove", enabled = true, speed = 6, bezier = "standard" })
 -- workspace switches (1, 2, 3...) are instant; the special workspace keeps its animation
 hl.animation({ leaf = "workspaces", enabled = false })
@@ -29,5 +30,8 @@ hl.animation({
     style   = "slidefadevert 15%"
 })
 hl.animation({ leaf = "fade", enabled = true, speed = 6, bezier = "standard" })
+hl.animation({ leaf = "fadeOut", enabled = true, speed = 4, bezier = "standard" }) -- closing dissolves a bit faster than opening builds
+hl.animation({ leaf = "fadeLayersOut", enabled = true, speed = 4, bezier = "standard" }) -- menus
+hl.animation({ leaf = "fadePopupsOut", enabled = true, speed = 4, bezier = "standard" }) -- tooltips
 hl.animation({ leaf = "fadeDim", enabled = true, speed = 6, bezier = "standard" })
 hl.animation({ leaf = "border", enabled = true, speed = 6, bezier = "standard" })

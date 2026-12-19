@@ -30,14 +30,22 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   The theme colours Hyprland, waybar, rofi, mako, hyprlock, kitty, foot,
   xclock, GTK/Qt/KDE apps and Firefox (if textfox is installed in the profile).
 - **Top-right corner**: settings menu (caffeine, do not disturb, bar, theme,
-  wallpaper, Qt theme).
+  wallpaper, lock screen wallpaper, Qt theme).
 - **Bottom-right corner**: system menu (Wi-Fi, Bluetooth, displays, audio,
   Hyprland settings, session). Session dims the screen and asks before every
   action. Ctrl+Alt+Delete opens it too.
 - **Wallpaper**: `dithershell-wallpaper` (Super+Shift+W) picks from
   `~/Pictures/Wallpapers` and links it to `~/.config/dithershell/wallpaper`.
+  The lock screen has its own, `~/.config/dithershell/lock-wallpaper`
+  (settings menu > lock screen wallpaper, or `dithershell-wallpaper --lock`);
+  "match desktop wallpaper" makes it follow the desktop one, which is the default.
 - **Screenshots**: Print (screen), Super+Shift+S (region), saved to
   `~/Pictures/Screenshots` and copied.
+- **Dither fades**: windows, rofi menus and popups build in and dissolve out
+  through an 8x8 Bayer pattern instead of fading smoothly, and after unlocking
+  the windows build back in. Bar tooltips only dissolve out (Hyprland doesn't
+  fade layer popups in). `dithershell-dither off` turns it off until the next
+  login; `dithershell-dither on` turns it back on.
 - **Apps**: terminal, browser, editor and file manager are set in
   `config/hypr/variables.lua`, along with the key bindings.
 
@@ -55,11 +63,22 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   window frame (sharp shadow + border + inner glow), gaps and colours, writes
   `~/.config/waybar/*`, `~/.config/rofi/config.rasi`, `~/.config/foot/dithershell.ini`,
   `hyprlock.conf` and `hypridle.conf`, and starts swaybg, waybar, mako,
-  hypridle and the hot corners at login.
+  hypridle, the hot corners and `dithershell-dither on` at login.
+- Dither fades: `dithershell-dither` copies Hyprland's surface, border, shadow
+  and inner-glow shaders from the installed headers (`/usr/include/hyprland`),
+  patches them so any alpha below 1 (a fade) becomes Bayer coverage, compile-tests
+  them with glslangValidator, writes them to `~/.cache/dithershell/shaders` and
+  loads them with `hyprctl reloadshaders`. It rebuilds them at every login, so
+  Hyprland updates are picked up; if a shader changed too much to patch, that
+  one stays stock. `dithershell-lock` is hypridle's `lock_cmd`: it sets every
+  window's opacity to 0 while hyprlock runs and puts it back after, which the
+  patched shaders draw as the build-in. If windows are ever left invisible,
+  `dithershell-lock restore` brings them back.
 - `config/hypr/scripts/`: `hotcorners`, `settings-menu`, `system-menu`,
   `session-menu`, `caffeine`, `dnd`, `battery` (bar block with an animated
   ASCII tooltip) and `record` (screen recording toggle).
-- `bin/`: `dithershell-apptheme`, `dithershell-screenshot`, `dithershell-wallpaper`.
+- `bin/`: `dithershell-apptheme`, `dithershell-dither`, `dithershell-lock`,
+  `dithershell-screenshot`, `dithershell-wallpaper`.
 - `config/fish`: config.fish and the greeting: a slant ASCII banner of the running
   distro (by `ID` in `/etc/os-release`) centred over the fastfetch box in
   `config/fastfetch`, coloured with ANSI blue/magenta/cyan so it follows the terminal theme.

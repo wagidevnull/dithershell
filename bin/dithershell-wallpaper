@@ -1,21 +1,37 @@
 #!/bin/sh
 # Pick a wallpaper with rofi, optionally recolour it to the theme with palettize,
-# show it with swaybg, and remember it for next login.
-# Hyprland runs: swaybg -m fill -i ~/.config/dithershell/wallpaper  (a symlink set here);
-# hyprlock shows the same file.
+# and remember it for next login.
+#   dithershell-wallpaper          desktop: ~/.config/dithershell/wallpaper, shown by swaybg
+#   dithershell-wallpaper --lock   lock screen: ~/.config/dithershell/lock-wallpaper, read by
+#                                  hyprlock each time it locks. "match desktop" links it to
+#                                  the desktop link, so it follows later desktop changes.
 
 dir="${WALLPAPER_DIR:-$HOME/Pictures/Wallpapers}"
 link="$HOME/.config/dithershell/wallpaper"
+lock=
+if [ "$1" = "--lock" ]; then
+    lock=1
+    link="$HOME/.config/dithershell/lock-wallpaper"
+fi
+match="match desktop wallpaper"
 
 choice=$(
-    find "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
-        -printf '%f\n' | sort -V |
-    while IFS= read -r f; do
-        printf '%s\0icon\037%s\n' "$f" "$dir/$f"
-    done |
-    rofi -dmenu -i -show-icons -p "Wallpaper" \
+    {
+        [ -n "$lock" ] && printf '%s\0icon\037%s\n' "$match" "$HOME/.config/dithershell/wallpaper"
+        find "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
+            -printf '%f\n' | sort -V |
+        while IFS= read -r f; do
+            printf '%s\0icon\037%s\n' "$f" "$dir/$f"
+        done
+    } |
+    rofi -dmenu -i -show-icons -p "${lock:+Lock }Wallpaper" \
         -theme-str 'element-icon { size: 4em; } listview { lines: 6; }'
 ) || exit 0
+
+if [ -n "$lock" ] && [ "$choice" = "$match" ]; then
+    ln -sfn wallpaper "$link"   # relative: always whatever the desktop shows
+    exit 0
+fi
 
 [ -n "$choice" ] && [ -f "$dir/$choice" ] || exit 1
 img="$dir/$choice"
@@ -45,5 +61,6 @@ case "$choice" in
 esac
 
 ln -sfn "$img" "$link"
+[ -n "$lock" ] && exit 0   # hyprlock reads it at the next lock
 pkill -x swaybg
 setsid -f swaybg -m fill -i "$link" >/dev/null 2>&1

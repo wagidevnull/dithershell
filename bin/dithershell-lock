@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Lock the screen with hyprlock; on unlock the windows build back in.
+
+  dithershell-lock           lock (hypridle's lock_cmd; does nothing if already locked)
+  dithershell-lock restore   put every window's opacity back (if something went wrong)
+
+While locking, every window's opacity is set to 0 (they dissolve away as the lock
+screen comes up), and once hyprlock exits each window gets its old opacity back.
+Windows with the `opaque` rule (terminals and others) ignore opacity, so that
+rule is lifted for the cycle and handed back to the window rules afterwards.
+Hyprland animates that change, and with dithershell-dither on, the animation is
+the dither build-in. The old values are kept in $XDG_RUNTIME_DIR, so a crash or
+kill can't leave windows invisible: the next run (or `restore`) puts them back.
+"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-lock.json")
+PROPS = ("opacity", "opacity_inactive", "opacity_fullscreen")
+SETTLE = 1.0  # seconds for the build-in to finish before `opaque` comes back
+
+
+def hypr(*args):
+    return subprocess.run(["hyprctl", *args], capture_output=True, text=True).stdout
+
+
+def set_props(values):
+    """values: {address: {prop: value}} -> one hyprctl batch."""
+    cmds = []
+    for addr, props in values.items():
+        for prop, val in props.items():
+            cmds.append("dispatch hl.dsp.window.set_prop({ prop = '%s', value = '%s', window = 'address:%s' })"
+                        % (prop, val, addr))
+    if cmds:
+        hypr("--batch", " ; ".join(cmds))
+
+
+def current_opacities():
+    saved = {}
+    for c in json.loads(hypr("clients", "-j") or "[]"):
+        addr, props = c["address"], {}
+        for p in PROPS:
+            try:
+                props[p] = float(json.loads(hypr("getprop", "address:" + addr, p, "-j"))[p])
+            except (ValueError, KeyError, TypeError):
+                props[p] = 1.0
+        saved[addr] = props
+    return saved
+
+
+def restore():
+    try:
+        with open(STATE) as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        return
+    live = {c["address"] for c in json.loads(hypr("clients", "-j") or "[]")}
+    saved = {a: props for a, props in saved.items() if a in live}
+    set_props({a: {p: "%g" % v for p, v in props.items()} for a, props in saved.items()})
+    time.sleep(SETTLE)
+    set_props({a: {"opaque": "unset"} for a in saved})
+    os.remove(STATE)
+
+
+def lock():
+    if subprocess.run(["pidof", "hyprlock"], capture_output=True).returncode == 0:
+        return 0
+    restore()  # left over from a run that didn't finish
+    saved = current_opacities()
+    with open(STATE, "w") as f:
+        json.dump(saved, f)
+
+    def on_signal(*_):
+        restore()
+        sys.exit(1)
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, on_signal)
+
+    proc = subprocess.Popen(["hyprlock"])
+    set_props({a: dict({p: "0" for p in PROPS}, opaque="0") for a in saved})
+    proc.wait()
+    restore()
+    return proc.returncode
+
+
+def main(argv):
+    if len(argv) > 1 and argv[1] == "restore":
+        restore()
+        return 0
+    if len(argv) > 1:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    return lock()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

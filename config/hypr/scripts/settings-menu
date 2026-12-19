@@ -14,8 +14,9 @@ choice=$(printf '%s\n' \
     "toggle bar" \
     "theme: $theme" \
     "wallpaper" \
+    "lock screen wallpaper" \
     "qt theme" |
-    rofi -dmenu -i -no-custom -p settings -l 6 -location 3 -xoffset -20 -yoffset 20) || exit 0
+    rofi -dmenu -i -no-custom -p settings -l 7 -location 3 -xoffset -20 -yoffset 20) || exit 0
 
 case "$choice" in
     caffeine*) "$scripts/caffeine" toggle ;;
@@ -30,5 +31,6 @@ case "$choice" in
         hyprctl reload >/dev/null   # look.lua re-runs theme.apply()
         pkill -x waybar; setsid -f waybar >/dev/null 2>&1 ;;
     wallpaper) exec dithershell-wallpaper ;;
+    "lock screen wallpaper") exec dithershell-wallpaper --lock ;;
     "qt theme") exec qt6ct ;;
 esac

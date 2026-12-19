@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Dither fades: what Hyprland fades (windows, rofi menus, popups) builds in and
+dissolves out through an 8x8 Bayer pattern instead of a smooth blend. Bar
+tooltips only dissolve out: Hyprland doesn't fade popups of bars and other layer
+surfaces in, so they just appear.
+
+  dithershell-dither on      patch Hyprland's shaders and load them (run at login)
+  dithershell-dither off     back to Hyprland's own shaders
+  dithershell-dither status
+
+How: Hyprland loads its shaders from a folder with `hyprctl reloadshaders DIR`,
+falling back to its built-in copy for any file not there. This copies the
+surface, border, shadow and inner-glow shaders from the installed Hyprland's
+headers (/usr/include/hyprland) and patches them so a fading surface is drawn
+pixel by pixel against a Bayer threshold (fully or not at all) instead of at
+partial alpha. Each patched copy is compile-tested with glslangValidator (from
+glslang, which Hyprland already depends on) before anything is loaded. A
+surface's own transparency (a translucent terminal, rounded corners) is left
+alone: only the fade is dithered.
+
+Because the source comes from the installed Hyprland, an update is followed by
+just running `on` again (it runs at every login). If the code it patches has
+changed, it leaves that shader stock and says so; if a patched shader fails to
+compile, it goes back to the stock shaders.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+SRC = "/usr/include/hyprland/src/render/shaders"
+OUT = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "dithershell/shaders")
+STATE = os.path.join(OUT, ".on")
+
+CELL = 3.0   # screen pixels per dither cell, to match the chunky wallpaper dither
+FULL = 0.995  # alpha above this is drawn normally
+
+BAYER = """
+// dithershell: 8x8 ordered dither, threshold in (0, 1)
+float dsBayer(vec2 fragCoord) {
+    ivec2 p = ivec2(floor(fragCoord / %.1f)) & 7;
+    int a = p.x ^ p.y;
+    int v = ((a & 1) << 5) | ((p.x & 1) << 4) | ((a & 2) << 2) | ((p.x & 2) << 1) | ((a & 4) >> 1) | ((p.x & 4) >> 2);
+    return (float(v) + 0.5) / 64.0;
+}
+""" % CELL
+
+HEAD = """
+    // dithershell: a fade (alpha < 1) is drawn as Bayer coverage, at full strength
+    float dsAlpha = alpha;
+    if (alpha < %.3f) {
+        if (dsBayer(gl_FragCoord.xy) >= alpha)
+            discard;
+        dsAlpha = 1.0;
+    }
+""" % FULL
+
+SHADERS = ["surface.frag", "border.frag", "shadow.frag", "inner_glow.frag"]
+
+
+def hypr(*args):
+    return subprocess.run(["hyprctl", *args], capture_output=True, text=True).stdout.strip()
+
+
+def read_inc(name):
+    with open(os.path.join(SRC, name + ".inc")) as f:
+        s = f.read()
+    m = re.match(r'\s*R"#\((.*)\)#"\s*$', s, re.S)
+    if not m:
+        raise ValueError("unexpected header layout")
+    return m.group(1)
+
+
+def patch(src):
+    # the uniform must be there, and main() must exist exactly once
+    if not re.search(r"^uniform float\s+alpha;", src, re.M):
+        raise ValueError("no `uniform float alpha`")
+    parts = src.split("void main() {")
+    if len(parts) != 2:
+        raise ValueError("main() not found")
+    head, body = parts
+    uses = len(re.findall(r"\balpha\b", body))
+    if uses == 0:
+        raise ValueError("main() never uses alpha")
+    body = re.sub(r"\balpha\b", "dsAlpha", body)
+    return head + BAYER + "\nvoid main() {" + HEAD + body
+
+
+# feature sets to compile-test (a sample of what Hyprland builds at runtime)
+FEATURES = ["USE_RGBA", "USE_DISCARD", "USE_TINT", "USE_ROUNDING", "USE_CM", "USE_TONEMAP", "USE_ALT_TONEMAP",
+            "USE_SDR_MOD", "USE_BLUR", "USE_ICC", "USE_MIRROR", "USE_BLUR_MATTE", "USE_MOTION_BLUR",
+            "USE_BLUR_ALPHA_MASK", "USE_BLUR_PROPORTIONAL"]
+VARIANTS = [set(), {"USE_RGBA", "USE_ROUNDING", "USE_CM"}, {"USE_RGBA", "USE_BLUR", "USE_DISCARD"},
+            {"USE_RGBA", "USE_ROUNDING", "USE_TINT", "USE_DISCARD"}, {"USE_MIRROR", "USE_CM"}]
+
+
+def flatten(src, defines):
+    """Inline #include "x" from Hyprland's headers, the way its loader does."""
+    def inc(m):
+        name = m.group(1)
+        if name == "defines.h":
+            return defines
+        try:
+            return flatten(read_inc(name), defines)
+        except (OSError, ValueError):
+            return m.group(0)
+    src = src.replace("#extension GL_ARB_shading_language_include : enable", "")
+    return re.sub(r'^\s*#include\s+"([^"]+)"\s*$', inc, src, flags=re.M)
+
+
+def compiles(src):
+    with tempfile.NamedTemporaryFile("w", suffix=".frag", delete=False) as f:
+        f.write(src)
+    try:
+        return subprocess.run(["glslangValidator", "-S", "frag", f.name], capture_output=True).returncode == 0
+    finally:
+        os.remove(f.name)
+
+
+def check(name, stock, patched):
+    """Patched must compile wherever the stock shader does. None if it can't be checked."""
+    if not shutil.which("glslangValidator"):
+        return None
+    for v in VARIANTS:
+        d = "".join("#define %s %d\n" % (f, f in v) for f in FEATURES) + "#define SOURCE_TF 9\n#define TARGET_TF 9\n"
+        if compiles(flatten(stock, d)) and not compiles(flatten(patched, d)):
+            return False
+    return True
+
+
+def log_path():
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "hypr", sig, "hyprland.log")
+
+
+def log_size():
+    try:
+        return os.path.getsize(log_path())
+    except OSError:
+        return 0
+
+
+def new_errors(since):
+    try:
+        with open(log_path(), "rb") as f:
+            f.seek(since)
+            text = f.read().decode(errors="replace")
+    except OSError:
+        return []
+    return [l for l in text.splitlines() if "failed for" in l or "Shaders update failed" in l
+            or ("shader" in l.lower() and "error" in l.lower())]
+
+
+def on():
+    os.makedirs(OUT, exist_ok=True)
+    for f in os.listdir(OUT):
+        if f.endswith(".frag"):
+            os.remove(os.path.join(OUT, f))
+    done = []
+    for name in SHADERS:
+        try:
+            stock = read_inc(name)
+            out = patch(stock)
+        except (OSError, ValueError) as e:
+            print("dithershell-dither: leaving %s stock (%s)" % (name, e), file=sys.stderr)
+            continue
+        if check(name, stock, out) is False:
+            print("dithershell-dither: leaving %s stock (patched copy doesn't compile)" % name, file=sys.stderr)
+            continue
+        with open(os.path.join(OUT, name), "w") as f:
+            f.write(out)
+        done.append(name)
+    if not done:
+        print("dithershell-dither: nothing to patch", file=sys.stderr)
+        return 1
+    mark = log_size()
+    if hypr("reloadshaders", OUT) != "ok":
+        print("dithershell-dither: Hyprland refused the shaders; keeping its own", file=sys.stderr)
+        hypr("reloadshaders")
+        return 1
+    # variants compile when first drawn: give it a few frames, then check the log
+    # (only useful with Hyprland's logging on; the compile test above covers the rest)
+    time.sleep(0.6)
+    errs = new_errors(mark)
+    if errs:
+        hypr("reloadshaders")
+        print("dithershell-dither: shaders failed to compile; back to Hyprland's own:", file=sys.stderr)
+        for e in errs[:5]:
+            print("  " + e, file=sys.stderr)
+        return 1
+    open(STATE, "w").close()
+    print("dither fades on (%s)" % ", ".join(done))
+    return 0
+
+
+def off():
+    ok = hypr("reloadshaders") == "ok"
+    if os.path.exists(STATE):
+        os.remove(STATE)
+    print("dither fades off" if ok else "dithershell-dither: reloadshaders failed")
+    return 0 if ok else 1
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ""
+    if cmd == "on":
+        return on()
+    if cmd == "off":
+        return off()
+    if cmd == "status":
+        print("on" if os.path.exists(STATE) else "off")
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
