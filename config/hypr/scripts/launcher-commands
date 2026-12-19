@@ -1,0 +1,16 @@
+#!/bin/sh
+# Typed commands for the app launcher (Super): the first mode of the launcher's
+# combi list, with no rows of its own, so the list shows only apps. Text that
+# matches no app comes here (rofi hands unmatched input to the first combined mode):
+#   /theme       theme picker
+#   /wallpaper   wallpaper picker
+#   /settings    the dithershell settings window
+# Anything else does nothing.
+scripts="$HOME/.config/hypr/scripts"
+[ "${ROFI_RETV:-0}" = 2 ] || exit 0   # initial call: no rows
+cmd=$1
+case "$cmd" in
+    /theme) setsid -f rofi -show theme -modi "theme:$scripts/theme-picker" >/dev/null 2>&1 ;;
+    /wallpaper) setsid -f dithershell-wallpaper >/dev/null 2>&1 ;;
+    /settings) setsid -f dithershell-settings >/dev/null 2>&1 ;;
+esac

@@ -49,6 +49,9 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
 - **Bottom-right corner**: system menu (Wi-Fi, Bluetooth, displays, audio,
   Hyprland settings, session). Session dims the screen and asks before every
   action. Ctrl+Alt+Delete opens it too.
+- **Launcher commands**: in the app launcher (Super), type `/theme`, `/wallpaper`
+  or `/settings` and press Enter to open the theme picker, the wallpaper picker or
+  the settings window.
 - **Wallpaper**: `dithershell-wallpaper` (Super+Shift+W) picks from
   `~/Pictures/Wallpapers` and links it to `~/.config/dithershell/wallpaper`.
   The lock screen has its own, `~/.config/dithershell/lock-wallpaper`

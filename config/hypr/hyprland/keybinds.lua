@@ -45,7 +45,9 @@ end
 local launcher_default = normalise_keybind("SUPER + SUPER_L")
 create_bind(
     vars.kbLauncher,
-    hl.dsp.exec_cmd("pkill -x rofi || rofi -show drun"),
+    -- apps, plus typed commands (/theme, /wallpaper, /settings: scripts/launcher-commands)
+    hl.dsp.exec_cmd("pkill -x rofi || rofi -show combi -modi 'combi,cmd:" .. os.getenv("HOME") ..
+        "/.config/hypr/scripts/launcher-commands' -combi-modes 'cmd,drun' -combi-display-format '{text}' -display-combi run"),
     function(key)
         return normalise_keybind(key) == launcher_default and release or nil
     end
