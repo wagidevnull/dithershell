@@ -36,6 +36,7 @@ THEME = os.path.join(CONF, "theme.lua")
 SCRIPTS = HOME + "/.config/hypr/scripts"
 MONITORS = HOME + "/.config/hypr/monitors.lua"
 BAR_POS = os.path.join(CONF, "bar-position")
+CLOCK12 = os.path.join(CONF, "clock-12h")
 DESKTOP_LINK = os.path.join(CONF, "wallpaper")
 LOCK_LINK = os.path.join(CONF, "lock-wallpaper")
 SOURCE_LINK = os.path.join(CONF, "wallpaper-source")  # the picked image; "wallpaper" is what's shown
@@ -497,6 +498,8 @@ class Settings(Gtk.ApplicationWindow):
         self.bar_note = self.label("left and right: no window title, RAM or kernel", "ds-note")
         page.append(self.bar_note)
         self.mark_bar_position()
+        self.sub_heading(page, "clock")
+        self.switch_row(page, "12-hour clock", "bar and lock screen", os.path.exists(CLOCK12), self.on_clock12)
 
         page = self.page("qt", "qt theme", "style, fonts and icons for Qt apps")
         self.button_row(page, "open qt6ct", lambda *_: launch("qt6ct"))
@@ -1321,6 +1324,20 @@ class Settings(Gtk.ApplicationWindow):
                 b.add_css_class("ds-current")
             else:
                 b.remove_css_class("ds-current")
+
+    def on_clock12(self, sw, state):
+        try:
+            if state:
+                os.makedirs(CONF, exist_ok=True)
+                open(CLOCK12, "w").close()
+            elif os.path.exists(CLOCK12):
+                os.remove(CLOCK12)
+        except OSError:
+            return True
+        self.show_state(sw, os.path.exists(CLOCK12))
+        # look.lua rewrites the bar and lock screen configs and restarts the bar
+        self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
+        return True
 
     def set_bar_position(self, pos):
         if pos == self.bar_position():

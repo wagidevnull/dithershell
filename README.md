@@ -39,7 +39,9 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   Qt theme. `dithershell-settings <page>` opens a page directly.
 - **Corner menus close** once the pointer moves away from them.
 - **Bar position**: top, bottom, left or right (settings window > bar). On the
-  left or right the bar is narrow: no window title, RAM or kernel.
+  left or right the bar is narrow: no window title, RAM or kernel, and the clock
+  shows the time over the date. The same page has a 12-hour clock switch (bar
+  and lock screen).
 - **Charger plugged in**: the battery tooltip pops up on its own for a few
   seconds with the charging animation.
 - **Theme previews**: the settings window draws a small desktop in each theme.

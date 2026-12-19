@@ -137,6 +137,16 @@ do
     if v == "top" or v == "left" or v == "right" then bar_pos = v end
 end
 local bar_side = bar_pos == "left" or bar_pos == "right"
+-- 12-hour clock (bar and lock screen) when ~/.config/dithershell/clock-12h exists
+-- (settings window > bar)
+local clock12 = io.open(home .. "/.config/dithershell/clock-12h", "r")
+if clock12 then clock12:close() end
+local clock_fmt
+if bar_side then
+    clock_fmt = clock12 and "{:%I\\n%M\\n%p\\n\\n%d\\n%b}" or "{:%H\\n%M\\n\\n%d\\n%b}"
+else
+    clock_fmt = clock12 and "{:%a %b %d  %I:%M %p}" or "{:%a %b %d  %H:%M}"
+end
 local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
 // ]] .. header .. [[
 
@@ -157,6 +167,7 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "on-scroll-down": "hyprctl dispatch workspace e+1"
     },
     "custom/layout": {
+        "align": 0.5,
         "exec": "hyprctl getoption general:layout | sed -n 's/^str: //p' | sed 's/^scrolling$/[S]/; s/^dwindle$/[T]/; s/^master$/[M]/; s/^monocle$/[F]/'",
         "interval": 10
     },
@@ -202,9 +213,11 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false
     },
     "clock": {
-        "format": "]] .. (bar_side and "{:%H\\n%M}" or "{:%a %b %d  %H:%M}") .. [[",
+        "format": "]] .. clock_fmt .. [[",
+        "justify": "center",
         "interval": 60,
-        "tooltip-format": "<tt>{calendar}</tt>"
+        "tooltip-format": "<tt>{calendar}</tt>\n\n<small>click: ]] .. (clock12 and "24" or "12") .. [[-hour clock</small>",
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/clock-format toggle"
     }
 }
 ]])
@@ -260,9 +273,12 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 /* left/right bar: blocks stacked, spaced vertically */
 #workspaces button { padding: 3px 0; }
 #custom-layout { padding: 6px 0; }
-/* the icon font's characters are wider than the icons, so nudge them to look centred */
-#custom-caffeine, #custom-dnd { padding: 4px 0 4px 9px; margin: 2px 0; }
-#custom-battery { font-size: 12px; padding-left: 4px; }
+/* custom blocks are only as wide as their text and sit at the left: make them as
+   wide as the bar, and their "align": 0.5 centres the text */
+#custom-layout, #custom-caffeine, #custom-dnd, #custom-battery { min-width: 44px; padding-left: 0; padding-right: 0; }
+/* the icon font's characters have extra room on the left: 5 px on the right evens it */
+#custom-caffeine, #custom-dnd { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
+#custom-battery { font-size: 12px; }
 #tray { margin: 8px 0; }
 #custom-battery, #clock { padding: 2px 0; margin: 6px 0; }
 #clock { margin-bottom: 10px; }
@@ -420,7 +436,7 @@ shape {
 }
 
 label {
-    text = cmd[update:1000] date +'%H:%M'
+    text = cmd[update:1000] date +']] .. (clock12 and "%-I:%M %p" or "%H:%M") .. [['
     color = @FG@
     font_family = Terminus Bold
     font_size = 48

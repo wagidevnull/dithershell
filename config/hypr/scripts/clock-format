@@ -1,0 +1,13 @@
+#!/bin/sh
+# 12- or 24-hour clock for the bar and lock screen (the bar's clock on-click, and
+# the settings window). ~/.config/dithershell/clock-12h on = 12-hour.
+#   clock-format toggle | 12 | 24 | status
+flag="$HOME/.config/dithershell/clock-12h"
+case "$1" in
+    toggle) if [ -e "$flag" ]; then rm -f "$flag"; else mkdir -p "${flag%/*}"; : > "$flag"; fi ;;
+    12) mkdir -p "${flag%/*}"; : > "$flag" ;;
+    24) rm -f "$flag" ;;
+    status) [ -e "$flag" ] && echo 12 || echo 24; exit 0 ;;
+    *) echo "usage: clock-format toggle | 12 | 24 | status" >&2; exit 2 ;;
+esac
+hyprctl reload >/dev/null   # look.lua rewrites the bar and lock screen, restarts the bar
