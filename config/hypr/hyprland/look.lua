@@ -209,7 +209,9 @@ tooltip label { color: @fg@; }
 #window { padding: 0 6px; }
 window#waybar.empty #window { padding: 0; }
 
-#custom-caffeine, #custom-dnd { padding: 0 4px; margin: 0 4px; color: @yellow@; }
+#custom-caffeine, #custom-dnd { padding: 0 4px; margin: 0 4px; color: @yellow@;
+    /* full-size Nerd Font icons (the Mono variant squeezes them into one cell), sized like the 16 px tray icons */
+    font-family: "Terminess Nerd Font"; font-size: 18px; }
 #tray { margin: 0 8px; }
 #tray > .needs-attention { box-shadow: inset 0 -2px @red@; }
 menu { background: @bg@; color: @fg@; border: 2px solid @fg@; }

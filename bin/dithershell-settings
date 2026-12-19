@@ -212,57 +212,53 @@ class Settings(Gtk.ApplicationWindow):
 
         # quick (the top-right corner's menu)
         self.group("quick")
-        page = self.page("toggles", "toggles", "The quick switches, also in the top-right corner's menu.")
-        self.switch_row(page, "caffeine", "keep the screen from locking and the machine from sleeping",
+        page = self.page("toggles", "toggles")
+        self.switch_row(page, "caffeine", "no screen lock or sleep while on",
                         run(SCRIPTS + "/caffeine", "status") == "on", self.on_caffeine)
-        self.switch_row(page, "do not disturb", "hide notification popups (they still collect)",
+        self.switch_row(page, "do not disturb", "hide notification popups",
                         run(SCRIPTS + "/dnd", "status") == "on", self.on_dnd)
 
-        page = self.page("theme", "theme", "Colours for everything: Hyprland, the bar, menus, terminals, "
-                                           "apps, Firefox and the lock screen.")
+        page = self.page("theme", "theme")
         self.theme_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8)
         page.append(self.theme_box)
         self.theme_note = self.label("", "ds-note")
         page.append(self.theme_note)
         self.fill_themes()
 
-        page = self.page("wallpaper", "wallpaper", "The desktop wallpaper, from %s." % WALLDIR.replace(HOME, "~"))
+        page = self.page("wallpaper", "wallpaper", WALLDIR.replace(HOME, "~"))
         self.desk_flow = self.wallpaper_grid(page, DESKTOP_LINK, match=False)
 
         # look
         self.group("look")
         self.lock_note = Gtk.Label(xalign=0, wrap=True)
         self.lock_note.add_css_class("ds-note")
-        page = self.page("effects", "effects", "dithershell draws fades as an 8x8 ordered dither, like the wallpapers.")
-        self.switch_row(page, "dither fades", "windows, menus and popups build in and dissolve out as a dither "
-                                              "instead of fading smoothly",
+        page = self.page("effects", "effects")
+        self.switch_row(page, "dither fades", "windows, menus and popups dither in and out",
                         run("dithershell-dither", "status") == "on", self.on_fades)
-        self.switch_row(page, "lock screen dither", "the lock screen builds in and dissolves out too. This is a "
-                                                    "small Hyprland plugin, rebuilt automatically after Hyprland updates",
+        self.switch_row(page, "lock screen dither", "the lock screen dithers in and out (Hyprland plugin)",
                         run("dithershell-lockfade", "status") == "on", self.on_lockfade)
         page.append(self.lock_note)
 
-        page = self.page("lock", "lock screen", "The lock screen's wallpaper. \"match desktop\" follows the desktop wallpaper.")
+        page = self.page("lock", "lock screen", "wallpaper")
         self.lock_flow = self.wallpaper_grid(page, LOCK_LINK, match=True)
 
-        page = self.page("bar", "bar", "Hide or show the bar at the bottom of the screen.")
+        page = self.page("bar", "bar")
         self.button_row(page, "toggle bar", lambda *_: run("pkill", "-USR1", "-x", "waybar"))
 
-        page = self.page("qt", "qt theme", "Qt apps get dithershell's colours through qt6ct; open it to change "
-                                           "the style, fonts or icons.")
+        page = self.page("qt", "qt theme", "style, fonts and icons for Qt apps")
         self.button_row(page, "open qt6ct", lambda *_: launch("qt6ct"))
 
         # system (the bottom-right corner's menu)
         self.group("system")
-        page = self.page("devices", "devices", "Settings apps, also in the bottom-right corner's menu.")
-        for name, note, cmd in (("wi-fi", "networks and connections", "nm-connection-editor"),
-                                ("bluetooth", "pair and connect devices", "blueman-manager"),
-                                ("displays", "monitor layout, resolution and scale (saved to monitors.lua)", "nwg-displays"),
-                                ("audio", "outputs, inputs and per-app volume", "pavucontrol"),
-                                ("hyprland settings", "Hyprland's own options (HyprMod)", "hyprmod")):
+        page = self.page("devices", "devices")
+        for name, note, cmd in (("wi-fi", "networks", "nm-connection-editor"),
+                                ("bluetooth", "devices and pairing", "blueman-manager"),
+                                ("displays", "layout, resolution and scale", "nwg-displays"),
+                                ("audio", "outputs, inputs and app volume", "pavucontrol"),
+                                ("hyprland settings", "HyprMod", "hyprmod")):
             self.app_row(page, name, note, cmd)
 
-        page = self.page("session", "session", "Every action asks again first.")
+        page = self.page("session", "session")
         self.confirm = Gtk.Box(spacing=10, margin_top=12, visible=False)
         for name, cmd in (("lock", ["loginctl", "lock-session"]),
                           ("sleep", ["systemctl", "suspend-then-hibernate"]),
@@ -304,7 +300,7 @@ class Settings(Gtk.ApplicationWindow):
         row.set_child(self.label(title))
         self.nav.append(row)
 
-    def page(self, key, title, intro):
+    def page(self, key, title, intro=""):
         """A section: a row in the sidebar and a scrollable page on the right."""
         row = Gtk.ListBoxRow()
         row.set_child(self.label(title))
@@ -314,9 +310,10 @@ class Settings(Gtk.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         box.add_css_class("ds-page")
         box.append(self.label(title, "ds-heading"))
-        intro_l = self.label(intro, "ds-note")
-        intro_l.set_wrap(True)
-        box.append(intro_l)
+        if intro:
+            intro_l = self.label(intro, "ds-note")
+            intro_l.set_wrap(True)
+            box.append(intro_l)
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=box)
         self.stack.add_named(scroll, key)
         return box
@@ -347,7 +344,7 @@ class Settings(Gtk.ApplicationWindow):
     def app_row(self, parent, title, note, cmd):
         row = Gtk.Box(spacing=12)
         row.add_css_class("ds-row")
-        row.append(self.text_block(title, note if shutil.which(cmd) else note + " (%s isn't installed)" % cmd))
+        row.append(self.text_block(title, note if shutil.which(cmd) else note + " (%s not installed)" % cmd))
         b = Gtk.Button(label="open", valign=Gtk.Align.CENTER, sensitive=bool(shutil.which(cmd)))
         b.connect("clicked", lambda *_: launch(cmd))
         row.append(b)
@@ -395,8 +392,8 @@ class Settings(Gtk.ApplicationWindow):
         return self.switch_command(
             sw, ["dithershell-lockfade", "on" if state else "off"], ["dithershell-lockfade", "status"],
             before=lambda: state and self.lock_note.set_text(
-                "turning on (builds the plugin first if Hyprland changed, about 30 s)..."),
-            after=lambda ok: self.lock_note.set_text("" if ok else "didn't work: see ~/.local/share/dithershell/build.log"))
+                "turning on (may build the plugin first, ~30 s)"),
+            after=lambda ok: self.lock_note.set_text("" if ok else "failed, see ~/.local/share/dithershell/build.log"))
 
     # theme
     def fill_themes(self):
@@ -419,7 +416,7 @@ class Settings(Gtk.ApplicationWindow):
     def set_theme(self, name):
         if name == self.theme_name:
             return
-        self.theme_note.set_text("applying %s..." % name)
+        self.theme_note.set_text("applying %s" % name)
         target = os.path.realpath(THEME)  # a link into the repo: edit the file, keep the link
 
         def work():
