@@ -1,0 +1,39 @@
+#!/bin/sh
+# Session menu (Ctrl+Alt+Delete, or system menu > session): the screen dims and a
+# framed box sits in the middle. Every action asks again, with "cancel" selected,
+# so a stray Enter or click never logs out or powers off.
+# Colours (@bg/@fg) come from ~/.config/rofi/config.rasi (written by look.lua).
+
+dim='
+window { fullscreen: true; background-color: rgba(0, 0, 0, 0.6); border: 0; padding: 0; }
+mainbox { orientation: vertical; children: [ dim-top, dim-row, dim-bottom ]; border: 0; padding: 0; spacing: 0; }
+dim-top, dim-bottom { expand: true; }
+dim-row { orientation: horizontal; expand: false; children: [ dim-left, frame, dim-right ]; }
+dim-left, dim-right { expand: true; }
+frame { expand: false; width: 340px; background-color: @bg; border: 6px; border-color: @fg; padding: 3px; children: [ inner ]; }
+inner { orientation: vertical; background-color: @bg; border: 2px; border-color: @fg; padding: 12px; spacing: 10px; children: [ inputbar, message, listview ]; }
+listview { expand: false; fixed-height: true; }
+textbox { text-color: @fg; background-color: transparent; }
+'
+
+menu() { # menu <prompt> <lines> [message]: reads entries on stdin
+    if [ -n "${3:-}" ]; then
+        rofi -dmenu -i -no-custom -p "$1" -l "$2" -mesg "$3" -theme-str "$dim"
+    else
+        rofi -dmenu -i -no-custom -p "$1" -l "$2" -theme-str "$dim"
+    fi
+}
+
+choice=$(printf 'lock\nsleep\nlog out\nrestart\nshut down\n' | menu session 5) || exit 0
+[ -n "$choice" ] || exit 0
+
+sure=$(printf 'cancel\nyes, %s\n' "$choice" | menu "$choice" 2 "Really $choice?") || exit 0
+[ "$sure" = "yes, $choice" ] || exit 0
+
+case "$choice" in
+    lock)       loginctl lock-session ;;
+    sleep)      systemctl suspend-then-hibernate ;;
+    "log out")  loginctl terminate-session "$XDG_SESSION_ID" ;;
+    restart)    systemctl reboot ;;
+    "shut down") systemctl poweroff ;;
+esac

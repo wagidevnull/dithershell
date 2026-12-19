@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=xclock
+GenericName=Clock
+Comment=Analog clock (colours from ~/.Xdefaults, written by theme.lua)
+Exec=xclock -update 1
+Icon=clock
+Terminal=false
+Categories=Utility;Clock;

@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Hot corners for Hyprland: rest the pointer in a screen corner to run a command.
+
+Each corner is a tiny invisible layer-shell surface (GTK layer-shell), so nothing
+polls the cursor. It sits on the "overlay" layer so the bar can never cover it
+(on "top", a waybar started later stacks above it). Corners do nothing while the
+focused window is fullscreen (games, videos) or while a mouse button is held.
+Started from hyprland/look.lua at login; restart it with:
+    pkill -f scripts/hotcorners; setsid -f ~/.config/hypr/scripts/hotcorners
+"""
+import json
+import os
+import subprocess
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+SCRIPTS = os.path.expanduser("~/.config/hypr/scripts")
+
+# corner -> shell command. Corners left out do nothing.
+CORNERS = {
+    "top-right": f"pkill -x rofi || {SCRIPTS}/settings-menu",
+    "bottom-right": f"pkill -x rofi || {SCRIPTS}/system-menu",
+}
+SIZE = 2      # px; small enough not to eat clicks on the bar's last pixel
+DWELL = 150   # ms the pointer has to stay in the corner
+
+EDGES = {
+    "top": GtkLayerShell.Edge.TOP,
+    "bottom": GtkLayerShell.Edge.BOTTOM,
+    "left": GtkLayerShell.Edge.LEFT,
+    "right": GtkLayerShell.Edge.RIGHT,
+}
+BUTTONS = (Gdk.ModifierType.BUTTON1_MASK | Gdk.ModifierType.BUTTON2_MASK
+           | Gdk.ModifierType.BUTTON3_MASK)
+
+
+class Corner(Gtk.Window):
+    def __init__(self, monitor, corner, command):
+        super().__init__()
+        self.command = command
+        self.timer = None
+        self.inside = False  # pointer is over this corner
+        self.armed = True    # off after firing, until the menu is gone and the pointer left
+
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "hotcorner")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_monitor(self, monitor)
+        GtkLayerShell.set_exclusive_zone(self, -1)  # the real screen corner, over the bar
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
+        for edge in corner.split("-"):
+            GtkLayerShell.set_anchor(self, EDGES[edge], True)
+
+        self.set_size_request(SIZE, SIZE)
+        self.set_app_paintable(True)
+        visual = self.get_screen().get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+        self.connect("draw", self.on_draw)
+        self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect("enter-notify-event", self.on_enter)
+        self.connect("leave-notify-event", self.on_leave)
+        self.show_all()
+
+    def on_draw(self, _widget, cr):
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.set_operator(0)  # CLEAR: fully transparent
+        cr.paint()
+        return True
+
+    def on_enter(self, _widget, event):
+        self.inside = True
+        # Closing rofi with the pointer still here counts as a new enter: armed stops
+        # that from reopening (or, via pkill, closing) the menu.
+        if not self.armed or event.state & BUTTONS or self.timer:
+            return
+        self.timer = GLib.timeout_add(DWELL, self.fire)
+
+    def on_leave(self, _widget, _event):
+        self.inside = False
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = None
+        if not self.armed and not menu_open():
+            self.armed = True
+
+    def fire(self):
+        self.timer = None
+        if fullscreen():
+            return False
+        self.armed = False
+        subprocess.Popen(["sh", "-c", self.command], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # give rofi a second to appear, then check every 250 ms until re-armed
+        GLib.timeout_add(1000, lambda: GLib.timeout_add(250, self.rearm) and False)
+        return False
+
+    def rearm(self):
+        """Polled while disarmed: arm again once the menu is gone and the pointer is
+        out of the corner. Keeps polling until then (a leave can arrive while rofi is
+        still exiting, so on_leave alone can miss it)."""
+        if not self.armed and not menu_open() and not self.inside:
+            self.armed = True
+        return not self.armed
+
+
+def fullscreen():
+    try:
+        out = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True,
+                             text=True, timeout=1).stdout
+        return json.loads(out or "{}").get("fullscreen", 0) not in (0, False)
+    except (subprocess.SubprocessError, ValueError):
+        return False
+
+
+def menu_open():
+    return subprocess.run(["pgrep", "-x", "rofi"], stdout=subprocess.DEVNULL).returncode == 0
+
+
+windows = {}
+
+
+def add_monitor(_display, monitor):
+    windows[monitor] = [Corner(monitor, c, cmd) for c, cmd in CORNERS.items()]
+
+
+def remove_monitor(_display, monitor):
+    for w in windows.pop(monitor, []):
+        w.destroy()
+
+
+display = Gdk.Display.get_default()
+for i in range(display.get_n_monitors()):
+    add_monitor(display, display.get_monitor(i))
+display.connect("monitor-added", add_monitor)
+display.connect("monitor-removed", remove_monitor)
+Gtk.main()

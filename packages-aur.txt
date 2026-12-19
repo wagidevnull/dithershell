@@ -1,0 +1,5 @@
+# AUR packages (paru -S --needed $(grep -v '^#' packages-aur.txt)); all optional.
+# system menu > hyprland settings
+hyprmod
+# default editor (variables.lua: editor = "codium")
+vscodium-bin

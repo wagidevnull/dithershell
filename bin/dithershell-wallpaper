@@ -1,0 +1,49 @@
+#!/bin/sh
+# Pick a wallpaper with rofi, optionally recolour it to the theme with palettize,
+# show it with swaybg, and remember it for next login.
+# Hyprland runs: swaybg -m fill -i ~/.config/dithershell/wallpaper  (a symlink set here);
+# hyprlock shows the same file.
+
+dir="${WALLPAPER_DIR:-$HOME/Pictures/Wallpapers}"
+link="$HOME/.config/dithershell/wallpaper"
+
+choice=$(
+    find "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
+        -printf '%f\n' | sort -V |
+    while IFS= read -r f; do
+        printf '%s\0icon\037%s\n' "$f" "$dir/$f"
+    done |
+    rofi -dmenu -i -show-icons -p "Wallpaper" \
+        -theme-str 'element-icon { size: 4em; } listview { lines: 6; }'
+) || exit 0
+
+[ -n "$choice" ] && [ -f "$dir/$choice" ] || exit 1
+img="$dir/$choice"
+
+# Offer to recolour it, unless it already is a palettize result for this theme
+theme=$(sed -n 's/^local theme *= *"\([^"]*\)".*/\1/p' "$HOME/.config/dithershell/theme.lua" 2>/dev/null | head -n1)
+case "$choice" in
+    *-"$theme".png) ;;
+    *)
+        if command -v palettize >/dev/null; then
+            how=$(printf 'as is\npalettize (dither)\npalettize (ordered)\npalettize (smooth)\n' |
+                rofi -dmenu -i -p "${theme:-theme} colours?" -l 4) || exit 0
+            case "$how" in
+                "palettize ("*)
+                    mode=${how#palettize (}; mode=${mode%)}
+                    out="$dir/${choice%.*}-$theme.png"
+                    notify-send -a Wallpaper "Recolouring $choice" "palettize, $mode" 2>/dev/null
+                    palettize "$img" -m "$mode" -s 2 -o "$out" >/dev/null 2>&1 || {
+                        notify-send -u critical -a Wallpaper "palettize failed" "$choice" 2>/dev/null
+                        exit 1
+                    }
+                    img="$out"
+                    ;;
+            esac
+        fi
+        ;;
+esac
+
+ln -sfn "$img" "$link"
+pkill -x swaybg
+setsid -f swaybg -m fill -i "$link" >/dev/null 2>&1

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Caffeine: keep the screen from locking and the machine from sleeping.
+#   caffeine          toggle
+#   caffeine on|off
+#   caffeine status   prints on/off
+#   caffeine waybar   JSON for the bar's custom/caffeine module (empty = hidden)
+# Holds a systemd idle+sleep inhibitor; hypridle honours it (ignore_systemd_inhibit
+# is off by default), so the 10-minute lock and any suspend are held off.
+# Lasts until switched off or logout (it lives in the user's runtime dir).
+pidfile="${XDG_RUNTIME_DIR:-/tmp}/caffeine.pid"
+
+running() { [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; }
+
+on() {
+    running && return
+    setsid -f sh -c 'echo $$ > "$1"; exec systemd-inhibit --what=idle:sleep --who=caffeine \
+        --why="caffeine switch" --mode=block sleep infinity' sh "$pidfile" >/dev/null 2>&1
+    sleep 0.2; pkill -RTMIN+9 -x waybar
+    notify-send -a Caffeine "Caffeine on" "The screen will not lock or sleep" 2>/dev/null
+}
+
+off() {
+    running && kill "$(cat "$pidfile")"
+    rm -f "$pidfile"
+    pkill -RTMIN+9 -x waybar
+    notify-send -a Caffeine "Caffeine off" "Normal lock and sleep" 2>/dev/null
+}
+
+case "${1:-toggle}" in
+    on) on ;;
+    off) off ;;
+    status) running && echo on || echo off ;;
+    waybar)
+        if running; then
+            printf '{"text": "󰅶", "class": "on", "tooltip": "Caffeine: no lock or sleep (click to turn off)"}\n'
+        else
+            printf '{"text": ""}\n'
+        fi ;;
+    toggle) if running; then off; else on; fi ;;
+    *) echo "usage: caffeine [toggle|on|off|status|waybar]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,273 @@
+-- dithershell theme. ~/.config/hypr/hyprland/look.lua (and anything else that wants
+-- the colours) loads this file with dofile(); it returns { name, colors, mix, themes, apply }.
+-- apply() rewrites the theme-coloured files of other apps (kitty, mako, xclock,
+-- Firefox textfox, GTK/Qt) and only touches a file when its content changes.
+-- Plain Lua, no compositor calls, so it works in any Lua host.
+
+-- Theme: "tokyonight", "duo" or "sand". Pick one here or in the settings menu (top-right
+-- hot corner); reload Hyprland (hyprctl reload) to apply.
+local theme = "sand"
+
+-- Blend two "#rrggbb" colours: t = 0 gives a, t = 1 gives b.
+local function mix(a, b, t)
+    local out = "#"
+    for i = 2, 6, 2 do
+        local x = tonumber(a:sub(i, i + 1), 16)
+        local y = tonumber(b:sub(i, i + 1), 16)
+        out = out .. string.format("%02x", math.floor(x + (y - x) * t + 0.5))
+    end
+    return out
+end
+
+-- Builds a theme from two colours. Every slot is the base, the accent,
+-- or a blend of the two.
+local function two_tone(base, accent)
+    return {
+        fg = accent,
+        bg = base,
+        bar_bg = base,                      -- add "b3" for ~70% opaque
+        blue = accent,                      -- selected tag, RAM block
+        lavender = accent,                  -- focused border
+        grey = mix(base, accent, 0.2),      -- unfocused border
+        dark = mix(base, accent, 0.25),     -- tags with windows
+        cyan = accent,
+        green = accent,
+        red = mix(base, accent, 0.6),       -- urgent tag
+        purple = accent,
+        yellow = accent,
+    }
+end
+
+local themes = {
+    tokyonight = {
+        fg = "#c0cbf5",
+        bg = "#1a1b26",
+        bar_bg = "#1a1b26", -- #rrggbbaa works too: "#1a1b26b3" is about 70% opaque
+        blue = "#7aa2f7",
+        lavender = "#929dcc",
+        grey = "#4d4d4d",
+        dark = "#414565",
+        cyan = "#0db9d7",
+        green = "#9ece6a",
+        red = "#f7768e",
+        purple = "#ad8ee6",
+        yellow = "#e0af68",
+    },
+    -- Two-colour themes: base (background) and accent (everything else).
+    duo = two_tone("#1a1b26", "#c0cbf5"),
+    sand = two_tone("#1b2230", "#d8ceb3"),
+}
+
+local colors = themes[theme] or themes.tokyonight
+
+local names = {}
+for k in pairs(themes) do names[#names + 1] = k end
+table.sort(names)
+
+-- themes = sorted theme names (used by the Hyprland settings menu)
+local M = { name = theme, colors = colors, mix = mix, themes = names }
+
+function M.apply()
+    -- Kitty follows the theme: write ~/.config/kitty/themes/dithershell.conf (kitty.conf
+    -- includes it through themes/${XDG_CURRENT_DESKTOP}.conf) and tell running kittys to
+    -- reload when it changes.
+    -- ANSI colours 0-15 come from the theme too, so fastfetch, ls, prompts etc. match.
+    do
+        local path = os.getenv("HOME") .. "/.config/kitty/themes/dithershell.conf"
+        os.execute("mkdir -p \"$HOME/.config/kitty/themes\"")
+        local ansi = {
+            mix(colors.bg, colors.fg, 0.25), colors.red, colors.green, colors.yellow or colors.fg,
+            colors.blue, colors.purple, colors.cyan, mix(colors.bg, colors.fg, 0.8),
+        }
+        local lines = {}
+        for i, c in ipairs(ansi) do
+            lines[#lines + 1] = "color" .. (i - 1) .. " " .. c
+        end
+        lines[#lines + 1] = "color8 " .. mix(colors.bg, colors.fg, 0.45)
+        for i = 2, 7 do
+            lines[#lines + 1] = "color" .. (i + 7) .. " " .. ansi[i]
+        end
+        lines[#lines + 1] = "color15 " .. colors.fg
+        local conf = table.concat({
+            "# Written by ~/.config/dithershell/theme.lua (theme: " .. theme .. "). Edits are overwritten.",
+            "background " .. colors.bg,
+            "foreground " .. colors.fg,
+            "background_opacity 1.0",
+            "cursor " .. colors.blue,
+            "cursor_text_color " .. colors.bg,
+            "selection_background " .. colors.dark,
+            "selection_foreground " .. colors.fg,
+            "url_color " .. colors.cyan,
+            "active_border_color " .. colors.lavender,
+            "inactive_border_color " .. colors.grey,
+            "tab_bar_background " .. colors.bg,
+            "active_tab_background " .. colors.blue,
+            "active_tab_foreground " .. colors.bg,
+            "inactive_tab_background " .. colors.dark,
+            "inactive_tab_foreground " .. colors.fg,
+            table.concat(lines, "\n"),
+            "",
+        }, "\n")
+        local f = io.open(path, "r")
+        local old = f and f:read("a")
+        if f then f:close() end
+        if old ~= conf then
+            f = io.open(path, "w")
+            if f then
+                f:write(conf)
+                f:close()
+                os.execute("pkill -USR1 -x kitty >/dev/null 2>&1 &")
+            end
+        end
+    end
+
+    -- mako (notifications) follows the theme: write ~/.config/mako/config and
+    -- tell a running mako to reload it. mako is started from autostart below.
+    do
+        local dir = os.getenv("HOME") .. "/.config/mako"
+        local path = dir .. "/config"
+        os.execute("mkdir -p '" .. dir .. "'")
+        local conf = table.concat({
+            "# Written by ~/.config/dithershell/theme.lua (theme: " .. theme .. "). Edits are overwritten.",
+            "font=Terminus 12",
+            "background-color=" .. colors.bg,
+            "text-color=" .. colors.fg,
+            "border-color=" .. colors.lavender,
+            "progress-color=over " .. colors.dark,
+            "border-size=3",
+            "border-radius=0",
+            "padding=10",
+            "margin=20",
+            "width=360",
+            "max-icon-size=64",
+            "anchor=top-right",
+            "default-timeout=5000",
+            "",
+            "[urgency=high]",
+            "border-color=" .. colors.red,
+            "default-timeout=0",
+            "",
+            "# makoctl mode -t do-not-disturb (settings menu): hide popups",
+            "[mode=do-not-disturb]",
+            "invisible=1",
+            "",
+        }, "\n")
+        local f = io.open(path, "r")
+        local old = f and f:read("a")
+        if f then f:close() end
+        if old ~= conf then
+            os.execute("mkdir -p '" .. dir .. "'")
+            f = io.open(path, "w")
+            if f then
+                f:write(conf)
+                f:close()
+                os.execute("makoctl reload >/dev/null 2>&1 &")
+            end
+        end
+    end
+
+    -- xclock follows the theme: there is no xrdb, so Xt apps read ~/.Xdefaults
+    -- directly each time they start. Takes effect on the next xclock launch.
+    do
+        local path = os.getenv("HOME") .. "/.Xdefaults"
+        local conf = table.concat({
+            "! Written by ~/.config/dithershell/theme.lua (theme: " .. theme .. "). Edits are overwritten.",
+            "XClock*render: true",
+            "XClock*background: " .. colors.bg,
+            "XClock*foreground: " .. colors.fg,
+            "XClock*borderColor: " .. colors.bg,
+            "XClock*hands: " .. colors.fg,
+            "XClock*highlight: " .. colors.fg,
+            "XClock*hourColor: " .. colors.fg,
+            "XClock*minuteColor: " .. colors.fg,
+            "XClock*secondColor: " .. colors.red,
+            "XClock*majorColor: " .. colors.fg,
+            "XClock*minorColor: " .. colors.grey,
+            "",
+        }, "\n")
+        local f = io.open(path, "r")
+        local old = f and f:read("a")
+        if f then f:close() end
+        if old ~= conf then
+            f = io.open(path, "w")
+            if f then
+                f:write(conf)
+                f:close()
+            end
+        end
+    end
+
+    -- Firefox (textfox userChrome) follows the theme: write chrome/config.css in the
+    -- default-release profile. Firefox reads it at startup, so restart Firefox to apply.
+    -- Needs textfox (github.com/adriankarlen/textfox) copied into the profile; skipped if
+    -- there is no such profile.
+    do
+        -- first *.default-release profile (the folder name differs per machine)
+        local ls = io.popen("ls -d \"$HOME\"/.config/mozilla/firefox/*.default-release \"$HOME\"/.mozilla/firefox/*.default-release 2>/dev/null")
+        local profile = ls and ls:read("*l") or "/nonexistent"
+        if ls then ls:close() end
+        local path = profile .. "/chrome/config.css"
+        local field = mix(colors.bg, colors.fg, 0.08)
+        local hover = mix(colors.bg, colors.fg, 0.15)
+        local conf = table.concat({
+            "/* Written by ~/.config/dithershell/theme.lua (theme: " .. theme .. "). Edits are overwritten. */",
+            ":root {",
+            '  --tf-font-family: "Terminus", monospace;',
+            "  --tf-font-size: 16px;",
+            "  --tf-accent: " .. colors.lavender .. ";",
+            "  --tf-bg: " .. colors.bg .. ";",
+            "  --tf-border: " .. colors.grey .. ";",
+            "  --tf-display-horizontal-tabs: block;",
+            "  --lwt-accent-color: " .. colors.bg .. " !important;",
+            "  --lwt-text-color: " .. colors.fg .. " !important;",
+            "  --toolbar-bgcolor: " .. colors.bg .. " !important;",
+            "  --toolbar-color: " .. colors.fg .. " !important;",
+            "  --toolbarbutton-icon-fill: " .. colors.fg .. " !important;",
+            "  --toolbar-field-background-color: " .. field .. " !important;",
+            "  --toolbar-field-focus-background-color: " .. field .. " !important;",
+            "  --toolbar-field-color: " .. colors.fg .. " !important;",
+            "  --toolbar-field-focus-color: " .. colors.fg .. " !important;",
+            "  --tab-selected-bgcolor: " .. colors.dark .. " !important;",
+            "  --tab-selected-textcolor: " .. colors.fg .. " !important;",
+            "  --tab-hover-background-color: " .. hover .. " !important;",
+            "  --arrowpanel-background: " .. colors.bg .. " !important;",
+            "  --arrowpanel-color: " .. colors.fg .. " !important;",
+            "  --arrowpanel-border-color: " .. colors.grey .. " !important;",
+            "  --panel-border-color: " .. colors.grey .. " !important;",
+            "  --sidebar-background-color: " .. colors.bg .. " !important;",
+            "  --sidebar-text-color: " .. colors.fg .. " !important;",
+            "  --urlbarView-highlight-background: " .. colors.dark .. " !important;",
+            "  --urlbarView-highlight-color: " .. colors.fg .. " !important;",
+            "  --newtab-background-color: " .. colors.bg .. " !important;",
+            "  --newtab-background-color-secondary: " .. field .. " !important;",
+            "  --newtab-text-primary-color: " .. colors.fg .. " !important;",
+            "  --window-border-radius: 0px !important;",
+            "}",
+            "/* Firefox rounds its CSD window corners with the GTK titlebar radius; keep them square. */",
+            ":root[customtitlebar] body, :root[customtitlebar] dialog::backdrop {",
+            "  border-radius: 0 !important;",
+            "}",
+            "",
+        }, "\n")
+        local f = io.open(path, "r")
+        local old = f and f:read("a")
+        if f then f:close() end
+        if old ~= conf then
+            f = io.open(path, "w")
+            if f then
+                f:write(conf)
+                f:close()
+            end
+        end
+    end
+
+    -- Qt (Dolphin...), GTK and KDE apps follow the theme too. Runs on every load, so
+    -- another desktop that repointed these files gets switched back.
+    -- See ~/.local/bin/dithershell-apptheme.
+    os.execute(string.format(
+        "%s/.local/bin/dithershell-apptheme '%s' '%s' '%s' '%s' '%s' '%s' '%s' '%s' '%s' >/dev/null 2>&1 &",
+        os.getenv("HOME"), colors.bg, colors.fg, colors.blue, colors.dark, colors.grey,
+        colors.red, colors.green, colors.cyan, colors.purple))
+end
+
+return M

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Toggle screen recording with gpu-screen-recorder (replaces `caelestia record`).
+#   record        whole screen
+#   record -s     with desktop sound
+#   record -r     drag a region with slurp
+if pgrep -x gpu-screen-recorder >/dev/null; then
+    pkill -INT -x gpu-screen-recorder
+    notify-send -a Recorder "Recording saved" "~/Videos/Recordings"
+    exit 0
+fi
+dir="$HOME/Videos/Recordings"; mkdir -p "$dir"
+out="$dir/$(date +%Y-%m-%d_%H-%M-%S).mp4"
+set -- "$@"
+target="-w screen" sound=""
+for a; do
+    case "$a" in
+        -s) sound="-a default_output" ;;
+        -r) geom=$(slurp -f '%wx%h+%x+%y') || exit 0; target="-w region -region $geom" ;;
+    esac
+done
+notify-send -a Recorder "Recording" "same key again to stop"
+# shellcheck disable=SC2086
+exec gpu-screen-recorder $target -f 60 $sound -o "$out"

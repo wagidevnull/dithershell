@@ -1,0 +1,34 @@
+# os-release ID   banner text
+# One banner per ID: tools/make-banners renders <ID>.txt from this list with figlet.
+# The greeter falls back to figlet at runtime (if installed), then to a plain line.
+arch                Arch
+archarm             Arch
+cachyos             CachyOS
+endeavouros         EndeavourOS
+manjaro             Manjaro
+manjaro-arm         Manjaro
+garuda              Garuda
+artix               Artix
+fedora              Fedora
+fedora-asahi-remix  Asahi
+nobara              Nobara
+bazzite             Bazzite
+rhel                RHEL
+centos              CentOS
+rocky               Rocky
+almalinux           Alma
+debian              Debian
+ubuntu              Ubuntu
+linuxmint           Mint
+pop                 Pop!_OS
+zorin               Zorin
+elementary          elementary
+kali                Kali
+opensuse-tumbleweed openSUSE
+opensuse-leap       openSUSE
+opensuse-aeon       openSUSE
+nixos               NixOS
+gentoo              Gentoo
+void                Void
+alpine              Alpine
+slackware           Slackware

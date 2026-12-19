@@ -1,0 +1,34 @@
+#!/bin/sh
+# Settings menu (top-right hot corner): quick toggles and look, in rofi.
+# Hardware/settings apps and the session menu are in system-menu (bottom-right).
+scripts="$HOME/.config/hypr/scripts"
+theme_file="$HOME/.config/dithershell/theme.lua"
+
+caf=$("$scripts/caffeine" status)
+dnd=$("$scripts/dnd" status)
+theme=$(sed -n 's/^local theme *= *"\([^"]*\)".*/\1/p' "$theme_file" | head -n1)
+
+choice=$(printf '%s\n' \
+    "caffeine: $caf" \
+    "do not disturb: $dnd" \
+    "toggle bar" \
+    "theme: $theme" \
+    "wallpaper" \
+    "qt theme" |
+    rofi -dmenu -i -no-custom -p settings -l 6 -location 3 -xoffset -20 -yoffset 20) || exit 0
+
+case "$choice" in
+    caffeine*) "$scripts/caffeine" toggle ;;
+    "do not disturb"*) "$scripts/dnd" toggle ;;
+    "toggle bar") pkill -USR1 -x waybar ;;
+    theme*)
+        pick=$(THEME="$theme_file" lua -e 'for _, n in ipairs(dofile(os.getenv("THEME")).themes) do print(n) end' </dev/null |
+            rofi -dmenu -i -p theme -select "$theme") || exit 0
+        [ -n "$pick" ] && [ "$pick" != "$theme" ] || exit 0
+        # theme_file is a symlink into the dithershell repo: edit the target so the link survives
+        sed -i "s/^local theme *= *\"[^\"]*\"/local theme = \"$pick\"/" "$(readlink -f "$theme_file")"
+        hyprctl reload >/dev/null   # look.lua re-runs theme.apply()
+        pkill -x waybar; setsid -f waybar >/dev/null 2>&1 ;;
+    wallpaper) exec dithershell-wallpaper ;;
+    "qt theme") exec qt6ct ;;
+esac

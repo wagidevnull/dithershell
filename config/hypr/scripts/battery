@@ -1,0 +1,77 @@
+#!/bin/sh
+# Battery block for waybar (custom/battery, a continuous exec): one JSON line per frame.
+# Bar text: "+ Bat: 62%" charging, "- Bat: 62%" discharging, "✓ Bat: 100%" full.
+# Tooltip: an ASCII battery. Charging: ">" pulses flow into the empty part.
+# Discharging: a gap drains out of the charge. Other states: still picture.
+# Animates at 4 fps only while charging/discharging, else one line every 5 s.
+bat=${BATTERY:-$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1)}  # BATTERY=dir to test
+[ -n "$bat" ] || { printf '{"text": ""}\n'; exec sleep infinity; }
+
+W=20  # cells inside the battery
+
+get() { # get <file>: first line of a sysfs file, or empty
+    v=; [ -r "$bat/$1" ] && read -r v < "$bat/$1"; printf '%s' "$v"
+}
+
+hm() { # hm <hours * 60>: H:MM
+    printf '%d:%02d' $(($1 / 60)) $(($1 % 60))
+}
+
+poll() {
+    status=$(get status); cap=$(get capacity); cap=${cap:-0}
+    now=$(get energy_now); full=$(get energy_full); pow=$(get power_now)
+    if [ -z "$now" ]; then  # charge_* (uAh) / current_now (uA) batteries
+        now=$(get charge_now); full=$(get charge_full); pow=$(get current_now); watts=
+    else
+        watts=$(( ${pow:-0} / 100000 ))  # tenths of a watt
+    fi
+    pow=${pow#-}; f=$(( (cap * W + 50) / 100 ))
+    eta=
+    if [ "${pow:-0}" -gt 0 ] && [ -n "$now" ]; then
+        case "$status" in
+            Discharging) eta="$(hm $(( now * 60 / pow ))) left" ;;
+            Charging) eta="$(hm $(( (full - now) * 60 / pow ))) to full" ;;
+        esac
+    fi
+}
+
+frame() { # frame <k>: the battery's middle line for animation step k
+    row= p=0
+    while [ $p -lt $W ]; do
+        if [ $p -lt $f ]; then
+            c='#'
+            [ "$status" = Discharging ] && [ $(( (k - p + 400) % (f + 4) )) -eq 0 ] && c=' '
+        else
+            c='.'
+            [ "$status" = Charging ] && [ $(( (p - f - k + 400) % 4 )) -eq 0 ] && c='&gt;'
+        fi
+        row="$row$c"; p=$((p + 1))
+    done
+    printf '%s' "$row"
+}
+
+edge=$(printf '%*s' $W '' | tr ' ' '-')
+k=0 n=0
+while :; do
+    [ $((n % 4)) -eq 0 ] && poll   # re-read the battery once a second
+    n=$((n + 1))
+    case "$status" in
+        Charging) text="+ Bat: $cap%"; class='"charging"'; word=charging ;;
+        Discharging) text="- Bat: $cap%"; class='"discharging"'; word=discharging ;;
+        Full) text="✓ Bat: $cap%"; class='"full"'; word=full ;;
+        *) text="Bat: $cap%"; class='"idle"'; word="plugged in, not charging" ;;
+    esac
+    [ "$status" != Charging ] && [ "$cap" -le 15 ] && class="$class, \"critical\""
+
+    info="$word  $cap%"
+    [ -n "$watts" ] && [ "${watts:-0}" -gt 0 ] && info="$info\\n $((watts / 10)).$((watts % 10)) W"
+    [ -n "$eta" ] && info="$info  $eta"
+    tip="<tt> +$edge+\\n |$(frame)|]\\n +$edge+\\n\\n $info</tt>"
+
+    printf '{"text": "%s", "class": [%s], "tooltip": "%s"}\n' "$text" "$class" "$tip"
+
+    case "$status" in
+        Charging|Discharging) k=$((k + 1)); sleep 0.25 ;;
+        *) n=0; sleep 5 ;;
+    esac
+done

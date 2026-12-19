@@ -1,0 +1,420 @@
+-- dithershell look for Hyprland: framed borders, square corners, flat bottom bar.
+-- Colours come from ~/.config/dithershell/theme.lua; change the theme there
+-- (or from the settings menu), then reload Hyprland (hyprctl reload).
+-- Required last from hyprland.lua so it wins over HyprMod's hyprland-gui.lua.
+
+local home = os.getenv("HOME")
+local T = dofile(home .. "/.config/dithershell/theme.lua")
+local c, mix = T.colors, T.mix
+
+-- kitty, mako, xclock, Firefox textfox, GTK/Qt (see theme.lua)
+T.apply()
+
+-- kitty.conf includes themes/${XDG_CURRENT_DESKTOP}.conf: point Hyprland's at the theme
+os.execute("ln -sfn dithershell.conf '" .. home .. "/.config/kitty/themes/Hyprland.conf'")
+
+local function rgb(hex) return "rgb(" .. hex:sub(2) .. ")" end
+
+-- Write a file only when its content changes; returns true if it did.
+local function write(path, content)
+    local f = io.open(path, "r")
+    local old = f and f:read("a")
+    if f then f:close() end
+    if old == content then return false end
+    os.execute("mkdir -p \"$(dirname '" .. path .. "')\"")
+    f = io.open(path, "w")
+    if not f then return false end
+    f:write(content)
+    f:close()
+    return true
+end
+
+local header = "Written by ~/.config/hypr/hyprland/look.lua (theme: " .. T.name .. "). Edits are overwritten."
+
+----------------------------------------------------------------------------
+-- Windows
+-- Each window gets a framed look, outside in: 6 px fg, 3 px bg, 2 px fg,
+-- 3 px bg. Hyprland has a single border, so the rings are stacked from:
+--   sharp shadow (6 px fg)  ->  border (3 px bg)  ->  inner glow (2 px fg)
+-- and the content's own padding gives the last dark band.
+-- Same colours focused or not.
+----------------------------------------------------------------------------
+local ring_outer, ring_gap = 6, 3
+local frame = ring_outer + ring_gap -- what sits outside the window box
+
+hl.config({
+    general = {
+        border_size = ring_gap,
+        -- Hyprland's gaps are measured to the border; the shadow ring is extra.
+        -- Visible space: 20 px to the screen edge, 20 px between frames.
+        gaps_out = 20 + ring_outer,
+        gaps_in = (20 + 2 * ring_outer) / 2,
+        gaps_workspaces = 20,
+        col = {
+            active_border = rgb(c.bg),
+            inactive_border = rgb(c.bg),
+        },
+    },
+    decoration = {
+        rounding = 0,
+        active_opacity = 1.0,
+        inactive_opacity = 1.0,
+        dim_inactive = false,
+        blur = { enabled = false },
+        shadow = {
+            enabled = true,
+            sharp = true,
+            range = ring_outer,
+            render_power = 1,
+            offset = "0 0",
+            scale = 1.0,
+            color = rgb(c.fg),
+            color_inactive = rgb(c.fg),
+        },
+        glow = {
+            enabled = true,
+            range = 3,
+            render_power = 1,
+            color = rgb(c.fg),
+            color_inactive = rgb(c.fg),
+        },
+    },
+    group = {
+        col = {
+            border_active = rgb(c.bg),
+            border_inactive = rgb(c.bg),
+            border_locked_active = rgb(c.bg),
+            border_locked_inactive = rgb(c.bg),
+        },
+        groupbar = {
+            font_family = "Terminus",
+            font_size = 14,
+            gradients = false,
+            text_color = rgb(c.bg),
+            col = {
+                active = rgb(c.blue),
+                inactive = rgb(c.dark),
+                locked_active = rgb(c.blue),
+                locked_inactive = rgb(c.dark),
+            },
+        },
+    },
+    misc = {
+        background_color = rgb(c.bg),
+    },
+})
+
+-- one window on a workspace: same outer gap as everywhere else
+hl.workspace_rule({ workspace = "w[tv1]s[false]", gaps_out = 20 + ring_outer })
+hl.workspace_rule({ workspace = "f[1]s[false]", gaps_out = 20 + ring_outer })
+
+----------------------------------------------------------------------------
+-- Bar: waybar, flat at the bottom (tags 1-9, layout, title, status blocks)
+----------------------------------------------------------------------------
+write(home .. "/.config/waybar/config.jsonc", [[
+// ]] .. header .. [[
+
+{
+    "layer": "top",
+    "position": "bottom",
+    "height": 30,
+    "spacing": 0,
+    "modules-left": ["hyprland/workspaces", "custom/layout", "hyprland/window"],
+    "modules-right": ["custom/caffeine", "custom/dnd", "tray", "memory", "custom/battery", "custom/kernel", "clock"],
+    "hyprland/workspaces": {
+        "format": "{name}",
+        "persistent-workspaces": { "*": 9 },
+        "on-scroll-up": "hyprctl dispatch workspace e-1",
+        "on-scroll-down": "hyprctl dispatch workspace e+1"
+    },
+    "custom/layout": {
+        "exec": "hyprctl getoption general:layout | sed -n 's/^str: //p' | sed 's/^scrolling$/[S]/; s/^dwindle$/[T]/; s/^master$/[M]/; s/^monocle$/[F]/'",
+        "interval": 10
+    },
+    "hyprland/window": {
+        "format": "{title}",
+        "max-length": 90,
+        "separate-outputs": true
+    },
+    "custom/caffeine": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/caffeine waybar",
+        "return-type": "json",
+        "signal": 9,
+        "interval": 30,
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/caffeine toggle"
+    },
+    "custom/dnd": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/dnd waybar",
+        "return-type": "json",
+        "signal": 9,
+        "interval": 30,
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/dnd toggle"
+    },
+    "tray": {
+        "icon-size": 16,
+        "spacing": 8
+    },
+    "memory": {
+        "format": "RAM {used:0.1f}/{total:0.1f}",
+        "interval": 5,
+        "tooltip": false
+    },
+    "custom/battery": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/battery",
+        "return-type": "json",
+        "restart-interval": 5
+    },
+    "custom/kernel": {
+        "exec": "uname -r",
+        "interval": "once",
+        "tooltip": false
+    },
+    "clock": {
+        "format": "{:%a %b %d  %H:%M}",
+        "interval": 60,
+        "tooltip-format": "<tt>{calendar}</tt>"
+    }
+}
+]])
+
+local style_changed = write(home .. "/.config/waybar/style.css", "/* " .. header .. " */\n" .. ([[
+* {
+    font-family: "Terminus", monospace;
+    font-weight: bold;
+    font-size: 14px;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    text-shadow: none;
+}
+window#waybar { background: @bg@; color: @fg@; }
+tooltip { background: @bg@; border: 2px solid @fg@; }
+tooltip label { color: @fg@; }
+
+#workspaces button {
+    padding: 0 6px;
+    margin: 0;
+    color: @fg@;
+    background: @bg@;
+    transition: none;
+}
+#workspaces button:not(.empty) { background: @dark@; }
+#workspaces button.active { background: @blue@; color: @bg@; }
+#workspaces button.urgent { background: @red@; color: @bg@; }
+#workspaces button:hover { background: @dark@; color: @fg@; box-shadow: none; }
+#workspaces button.active:hover { background: @blue@; color: @bg@; }
+
+#custom-layout { padding: 0 10px 0 8px; }
+#window { padding: 0 6px; }
+window#waybar.empty #window { padding: 0; }
+
+#custom-caffeine, #custom-dnd { padding: 0 4px; margin: 0 4px; color: @yellow@; }
+#tray { margin: 0 8px; }
+#tray > .needs-attention { box-shadow: inset 0 -2px @red@; }
+menu { background: @bg@; color: @fg@; border: 2px solid @fg@; }
+menu menuitem { padding: 2px 8px; }
+menu menuitem:hover { background: @fg@; color: @bg@; }
+
+#memory, #custom-battery, #custom-kernel, #clock { padding: 0 2px; margin: 0 8px; }
+#memory { color: @blue@; box-shadow: inset 0 -2px @blue@; }
+#custom-battery { color: @green@; box-shadow: inset 0 -2px @green@; }
+#custom-battery.critical { color: @red@; box-shadow: inset 0 -2px @red@; }
+#custom-kernel { color: @purple@; }
+#clock { color: @cyan@; box-shadow: inset 0 -2px @cyan@; margin-right: 12px; }
+]]):gsub("@(%w+)@", function(k) return c[k] or c.fg end))
+
+-- running waybar re-reads style.css on SIGUSR2 (config changes need a restart)
+if style_changed then os.execute("pkill -USR2 -x waybar >/dev/null 2>&1 &") end
+
+----------------------------------------------------------------------------
+-- foot (terminal): same colours as kitty, read back from the kitty theme that
+-- theme.lua just wrote. foot.ini includes this file last. New windows only.
+----------------------------------------------------------------------------
+do
+    local f = io.open(home .. "/.config/kitty/themes/dithershell.conf", "r")
+    local kc = {}
+    if f then
+        for line in f:lines() do
+            local k, v = line:match("^(%S+)%s+#(%x%x%x%x%x%x)$")
+            if k then kc[k] = v end
+        end
+        f:close()
+    end
+    local lines = {
+        "# " .. header,
+        "font=Terminess Nerd Font Mono:size=12",
+        "[cursor]",
+        "style=block",
+        "[colors-dark]",
+        "alpha=1.0",
+        "background=" .. c.bg:sub(2),
+        "foreground=" .. c.fg:sub(2),
+        "cursor=" .. c.bg:sub(2) .. " " .. c.blue:sub(2),
+        "selection-background=" .. c.dark:sub(2),
+        "selection-foreground=" .. c.fg:sub(2),
+    }
+    for i = 0, 15 do
+        local v = kc["color" .. i]
+        if v then
+            lines[#lines + 1] = (i < 8 and "regular" .. i or "bright" .. (i - 8)) .. "=" .. v
+        end
+    end
+    write(home .. "/.config/foot/dithershell.ini", table.concat(lines, "\n") .. "\n")
+end
+
+----------------------------------------------------------------------------
+-- Launcher / menus: rofi, square and framed
+----------------------------------------------------------------------------
+write(home .. "/.config/rofi/config.rasi", "/* " .. header .. " */\n" .. ([[
+configuration {
+    font: "Terminus Bold 12";
+    show-icons: false;
+    display-drun: "run";
+    display-dmenu: "";
+    drun-display-format: "{name}";
+}
+* {
+    bg: @bg@;
+    fg: @fg@;
+    dark: @dark@;
+    background-color: transparent;
+    text-color: @fg;
+}
+window {
+    width: 560px;
+    background-color: @bg;
+    border: 6px;
+    border-color: @fg;
+    padding: 3px;
+}
+mainbox {
+    border: 2px;
+    border-color: @fg;
+    padding: 12px;
+    spacing: 10px;
+}
+inputbar { children: [prompt, entry]; spacing: 10px; }
+prompt { text-color: @bg; background-color: @fg; padding: 0 6px; }
+entry { placeholder: ""; cursor: text; }
+listview { lines: 10; scrollbar: false; spacing: 0; fixed-height: false; }
+element { padding: 2px 6px; }
+element normal.normal, element alternate.normal, element normal.active, element alternate.active,
+element normal.urgent, element alternate.urgent { background-color: @bg; text-color: @fg; }
+element selected.normal, element selected.active, element selected.urgent { background-color: @fg; text-color: @bg; }
+element-text, element-icon { background-color: transparent; text-color: inherit; }
+element-icon { size: 1.2em; }
+message { border: 2px 0 0 0; border-color: @fg; padding: 6px 0 0 0; }
+]]):gsub("@(%w+)@", function(k) return c[k] or c.fg end))
+
+----------------------------------------------------------------------------
+-- Lock screen (hyprlock) and idle (hypridle)
+----------------------------------------------------------------------------
+local function rgba(hex, a) return "rgba(" .. hex:sub(2) .. (a or "ff") .. ")" end
+write(home .. "/.config/hypr/hyprlock.conf", "# " .. header .. "\n" .. ([[
+general {
+    hide_cursor = true
+    grace = 0
+}
+
+auth {
+    fingerprint {
+        enabled = true
+        ready_message = scan fingerprint
+        present_message = scanning...
+    }
+}
+
+background {
+    path = ~/.config/dithershell/wallpaper
+    color = @BG@
+}
+
+# framed box in the middle, like a window
+shape {
+    size = 460, 220
+    color = @BG@
+    rounding = 0
+    border_size = 6
+    border_color = @FG@
+    position = 0, 0
+    halign = center
+    valign = center
+}
+shape {
+    size = 434, 194
+    color = @BG@
+    rounding = 0
+    border_size = 2
+    border_color = @FG@
+    position = 0, 0
+    halign = center
+    valign = center
+}
+
+label {
+    text = cmd[update:1000] date +'%H:%M'
+    color = @FG@
+    font_family = Terminus Bold
+    font_size = 48
+    position = 0, 45
+    halign = center
+    valign = center
+}
+label {
+    text = cmd[update:60000] date +'%a %b %d'
+    color = @FG@
+    font_family = Terminus
+    font_size = 14
+    position = 0, 0
+    halign = center
+    valign = center
+}
+
+input-field {
+    size = 340, 36
+    outline_thickness = 2
+    rounding = 0
+    outer_color = @FG@
+    inner_color = @BG@
+    font_color = @FG@
+    check_color = @FG@
+    fail_color = @RED@
+    capslock_color = @FG@
+    font_family = Terminus
+    placeholder_text = password
+    fail_text = $FAIL
+    dots_rounding = 0
+    dots_size = 0.25
+    fade_on_empty = false
+    position = 0, -55
+    halign = center
+    valign = center
+}
+]]):gsub("@(%u+)@", {
+    BG = rgba(c.bg), FG = rgba(c.fg), RED = rgba(c.red),
+}))
+
+write(home .. "/.config/hypr/hypridle.conf", "# Written by ~/.config/hypr/hyprland/look.lua. Edits are overwritten.\n" .. [[
+general {
+    lock_cmd = pidof hyprlock || hyprlock
+    before_sleep_cmd = loginctl lock-session
+}
+
+# lock after 10 minutes idle
+listener {
+    timeout = 600
+    on-timeout = loginctl lock-session
+}
+]])
+
+----------------------------------------------------------------------------
+-- Session: the programs caelestia used to provide
+----------------------------------------------------------------------------
+hl.on("hyprland.start", function()
+    hl.exec_cmd("swaybg -m fill -i " .. home .. "/.config/dithershell/wallpaper")
+    hl.exec_cmd("waybar")
+    hl.exec_cmd("mako")
+    hl.exec_cmd("hypridle")
+    hl.exec_cmd(home .. "/.config/hypr/scripts/hotcorners") -- top-right settings, bottom-right system
+end)

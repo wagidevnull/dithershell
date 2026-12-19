@@ -1,0 +1,76 @@
+# Arch packages the config and scripts call (pacman -S --needed $(grep -v '^#' packages.txt))
+# AUR extras are in packages-aur.txt.
+
+# compositor, bar, launcher, notifications, lock/idle, wallpaper
+hyprland
+waybar
+rofi
+rofi-emoji
+mako
+libnotify
+hyprlock
+hypridle
+swaybg
+
+# terminals and shell (config/fish, fastfetch, starship)
+kitty
+foot
+fish
+fastfetch
+starship
+eza
+zoxide
+direnv
+lazygit
+# figlet: only to (re)generate distro banners (tools/make-banners) or for distros without one
+figlet
+
+# screenshots, clipboard, recording, colour picker
+grim
+slurp
+wl-clipboard
+cliphist
+ydotool
+gpu-screen-recorder
+hyprpicker
+
+# hardware keys, media, audio, bluetooth
+brightnessctl
+playerctl
+wireplumber
+bluez-utils
+
+# hot corners (scripts/hotcorners) and the settings menu's theme picker
+python-gobject
+gtk3
+gtk-layer-shell
+lua
+
+# system menu (bottom-right corner) and tray
+network-manager-applet
+nm-connection-editor
+blueman
+nwg-displays
+pavucontrol
+
+# session services: auth agent, keyring, Qt theming, trash, night light
+polkit-gnome
+gnome-keyring
+qt6ct
+trash-cli
+gammastep
+geoclue
+
+# look: fonts, icons (breeze-dark), cursor (variables.lua cursorTheme)
+terminus-font
+ttf-terminus-nerd
+breeze-icons
+adwaita-cursors
+
+# theme script (bin/dithershell-apptheme) and the xclock entry
+python
+xorg-xclock
+
+# default apps (variables.lua: browser, fileExplorer)
+firefox
+thunar

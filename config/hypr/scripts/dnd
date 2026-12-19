@@ -1,0 +1,25 @@
+#!/bin/sh
+# Do not disturb: mako's do-not-disturb mode hides popups (they still queue up).
+#   dnd          toggle
+#   dnd status   prints on/off
+#   dnd waybar   JSON for the bar's custom/dnd module (empty = hidden)
+# The mode itself is defined in the mako config written by ~/.config/dithershell/theme.lua.
+status() { makoctl mode 2>/dev/null | grep -qx do-not-disturb && echo on || echo off; }
+
+case "${1:-toggle}" in
+    status) status ;;
+    waybar)
+        if [ "$(status)" = on ]; then
+            printf '{"text": "󰂛", "class": "on", "tooltip": "Do not disturb: popups hidden (click to turn off)"}\n'
+        else
+            printf '{"text": ""}\n'
+        fi ;;
+    toggle)
+        was=$(status)
+        makoctl mode -t do-not-disturb >/dev/null
+        pkill -RTMIN+9 -x waybar
+        # turning it on hides popups, so only turning it off gets one
+        [ "$was" = on ] && notify-send -a Notifications "Do not disturb off" 2>/dev/null
+        exit 0 ;;
+    *) echo "usage: dnd [toggle|status|waybar]" >&2; exit 2 ;;
+esac

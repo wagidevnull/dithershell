@@ -1,0 +1,23 @@
+#!/bin/sh
+# System menu (bottom-right hot corner): hardware/settings apps and the session menu.
+# Opens in the bottom-right corner, just above the bar (30px bar + 20px gap).
+scripts="$HOME/.config/hypr/scripts"
+
+choice=$(printf '%s\n' \
+    "wi-fi" \
+    "bluetooth" \
+    "displays" \
+    "audio" \
+    "hyprland settings" \
+    "session" |
+    rofi -dmenu -i -no-custom -p system -l 6 -location 5 -xoffset -20 -yoffset -50 \
+        -theme-str 'window { width: 320px; }') || exit 0
+
+case "$choice" in
+    wi-fi) exec nm-connection-editor ;;
+    bluetooth) exec blueman-manager ;;
+    displays) exec nwg-displays ;;
+    audio) exec pavucontrol ;;
+    "hyprland settings") exec hyprmod ;;
+    session) exec "$scripts/session-menu" ;;
+esac

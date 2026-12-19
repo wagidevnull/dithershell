@@ -1,0 +1,16 @@
+#!/bin/sh
+# Screenshot: save to ~/Pictures/Screenshots, copy to clipboard, notify.
+#   dithershell-screenshot          whole screen
+#   dithershell-screenshot region   drag a box with slurp (Esc cancels)
+dir="$HOME/Pictures/Screenshots"
+mkdir -p "$dir"
+f="$dir/$(date +%Y-%m-%d_%H-%M-%S).png"
+if [ "$1" = region ]; then
+    geom=$(slurp) || exit 0
+    grim -g "$geom" "$f" || exit 1
+else
+    grim "$f" || exit 1
+fi
+wl-copy --type image/png < "$f"
+timeout 2 notify-send -a Screenshot -i "$f" "Screenshot saved" "${f#$HOME/}" 2>/dev/null
+exit 0

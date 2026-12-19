@@ -1,0 +1,13 @@
+#!/bin/sh
+# Render config/fish/banners/<ID>.txt for every line of config/fish/banners/distros.
+# Needs figlet (slant font). The greeter itself does not need figlet.
+# Add a distro: add "<ID> <Text>" to the list (ID from /etc/os-release), run this, commit.
+set -eu
+dir="$(cd "$(dirname "$0")/.." && pwd)/config/fish/banners"
+command -v figlet >/dev/null || { echo "make-banners: figlet is not installed" >&2; exit 1; }
+grep -v '^\s*#' "$dir/distros" | while read -r id text; do
+    [ -n "$id" ] || continue
+    # -k: kerned letters; -w: never wrap; drop trailing spaces and the empty last lines
+    figlet -f slant -k -w 1000 -- "$text" | sed 's/ *$//' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$dir/$id.txt"
+    echo "$id.txt"
+done
