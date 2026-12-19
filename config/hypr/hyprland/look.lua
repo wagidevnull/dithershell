@@ -309,6 +309,9 @@ configuration {
     display-drun: "run";
     display-dmenu: "";
     drun-display-format: "{name}";
+    /* one click runs an entry (rofi's default is one click to select, two to run) */
+    me-select-entry: "";
+    me-accept-entry: "MousePrimary";
 }
 * {
     bg: @bg@;

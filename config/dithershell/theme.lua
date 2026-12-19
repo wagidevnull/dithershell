@@ -6,7 +6,7 @@
 
 -- Theme: any name in the themes table below. Pick one here or in the settings window
 -- (theme page); reload Hyprland (hyprctl reload) to apply.
-local theme = "blueprint"
+local theme = "ink"
 
 -- Blend two "#rrggbb" colours: t = 0 gives a, t = 1 gives b.
 local function mix(a, b, t)
@@ -150,7 +150,12 @@ function M.apply()
             if f then
                 f:write(conf)
                 f:close()
-                os.execute("pkill -USR1 -x kitty >/dev/null 2>&1 &")
+                -- Recolour running kittys through their remote-control socket (kitty.conf:
+                -- listen_on unix:@kitty-{kitty_pid}), which keeps each window's font size.
+                -- A kitty without the socket (started before it was set up) gets SIGUSR1,
+                -- a full config reload, which resets font sizes.
+                os.execute("for p in $(pgrep -x kitty); do kitty @ --to unix:@kitty-$p set-colors --all --configured '"
+                    .. path .. "' >/dev/null 2>&1 || kill -USR1 $p; done &")
             end
         end
     end

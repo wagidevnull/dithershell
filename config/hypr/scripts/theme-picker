@@ -1,0 +1,33 @@
+#!/bin/sh
+# rofi script mode for the theme list (settings-menu > theme): rofi runs this to get
+# the list, and again with the picked name on Enter, without closing, so the
+# picker stays open (and Hyprland doesn't refocus a window on another workspace
+# between picks). Esc or mod+q closes it.
+#   rofi -show theme -modi "theme:theme-picker"
+theme_file="$HOME/.config/dithershell/theme.lua"
+
+current() { sed -n 's/^local theme *= *"\([^"]*\)".*/\1/p' "$theme_file" | head -n1; }
+
+if [ "${ROFI_RETV:-0}" = 1 ] && [ -n "$1" ]; then
+    pick=${1%  (current)}
+    if [ "$pick" != "$(current)" ] &&
+        THEME="$theme_file" lua -e 'for _, n in ipairs(dofile(os.getenv("THEME")).themes) do print(n) end' </dev/null |
+        grep -qx -- "$pick"; then
+        # theme_file is a symlink into the dithershell repo: edit the target so the link survives
+        sed -i "s/^local theme *= *\"[^\"]*\"/local theme = \"$pick\"/" "$(readlink -f "$theme_file")"
+        # look.lua re-runs theme.apply() and restarts the bar; in the background so the
+        # list stays responsive
+        setsid -f hyprctl reload >/dev/null 2>&1
+    fi
+fi
+
+cur=$(current)
+printf '\0prompt\037theme\n'
+printf '\0keep-selection\037true\n'
+printf '\0no-custom\037true\n'
+names=$(THEME="$theme_file" lua -e 'for _, n in ipairs(dofile(os.getenv("THEME")).themes) do print(n) end' </dev/null)
+idx=$(printf '%s\n' "$names" | grep -nx -- "$cur" | cut -d: -f1)
+[ -n "$idx" ] && printf '\0active\037%d\n' $((idx - 1))
+printf '%s\n' "$names" | while IFS= read -r n; do
+    if [ "$n" = "$cur" ]; then printf '%s  (current)\n' "$n"; else printf '%s\n' "$n"; fi
+done
