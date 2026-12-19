@@ -1,8 +1,9 @@
 #!/bin/sh
 # rofi script mode for the theme list (settings-menu > theme): rofi runs this to get
-# the list, and again with the picked name on Enter, without closing, so the
-# picker stays open (and Hyprland doesn't refocus a window on another workspace
-# between picks). Esc or mod+q closes it.
+# the list, and again with the picked name on Enter. After a pick it applies the
+# theme, opens a new picker (in the new colours) and only then closes the old one,
+# so the keyboard goes from one picker to the next and Hyprland never refocuses a
+# window (which could switch workspace). Esc or mod+q closes it.
 #   rofi -show theme -modi "theme:theme-picker"
 theme_file="$HOME/.config/dithershell/theme.lua"
 
@@ -15,9 +16,23 @@ if [ "${ROFI_RETV:-0}" = 1 ] && [ -n "$1" ]; then
         grep -qx -- "$pick"; then
         # theme_file is a symlink into the dithershell repo: edit the target so the link survives
         sed -i "s/^local theme *= *\"[^\"]*\"/local theme = \"$pick\"/" "$(readlink -f "$theme_file")"
-        # look.lua re-runs theme.apply() and restarts the bar; in the background so the
-        # list stays responsive
-        setsid -f hyprctl reload >/dev/null 2>&1
+        # look.lua re-runs theme.apply(), rewrites rofi's colours and restarts the bar
+        hyprctl reload >/dev/null 2>&1
+        # the reload returns before look.lua has rewritten rofi's colours: wait for them
+        i=0
+        while ! head -n1 "$HOME/.config/rofi/config.rasi" | grep -qF "(theme: $pick)" && [ $i -lt 60 ]; do
+            sleep 0.05; i=$((i + 1))
+        done
+        # a new picker in the new colours; once it's up, close this one (our parent)
+        old=$PPID
+        if [ "$(cat /proc/$old/comm 2>/dev/null)" = rofi ]; then
+            setsid -f rofi -show theme -modi "theme:$0" >/dev/null 2>&1
+            i=0
+            while [ "$(pgrep -cx rofi)" -lt 2 ] && [ $i -lt 30 ]; do sleep 0.05; i=$((i + 1)); done
+            sleep 0.15  # let it map and take the keyboard
+            kill "$old"
+            exit 0
+        fi
     fi
 fi
 

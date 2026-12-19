@@ -6,7 +6,7 @@
 
 -- Theme: any name in the themes table below. Pick one here or in the settings window
 -- (theme page); reload Hyprland (hyprctl reload) to apply.
-local theme = "gruvbox"
+local theme = "sepia"
 
 -- Blend two "#rrggbb" colours: t = 0 gives a, t = 1 gives b.
 local function mix(a, b, t)
@@ -87,6 +87,27 @@ local themes = {
         cyan = "#83c092", green = "#a7c080", red = "#e67e80", purple = "#d699b6", yellow = "#dbbc7f",
         ring = "green",
     }),
+    -- Light ones: "dark" is a shade darker than the background (busy tags, selection)
+    ["gruvbox-light"] = full("#fbf1c7", "#3c3836", {
+        blue = "#076678", lavender = "#7c6f64", grey = "#bdae93", dark = "#ebdbb2",
+        cyan = "#427b58", green = "#79740e", red = "#9d0006", purple = "#8f3f71", yellow = "#b57614",
+        ring = "yellow",
+    }),
+    ["catppuccin-latte"] = full("#eff1f5", "#4c4f69", {
+        blue = "#1e66f5", lavender = "#7287fd", grey = "#acb0be", dark = "#ccd0da",
+        cyan = "#179299", green = "#40a02b", red = "#d20f39", purple = "#8839ef", yellow = "#df8e1d",
+        ring = "lavender",
+    }),
+    ["rosepine-dawn"] = full("#faf4ed", "#575279", {
+        blue = "#56949f", lavender = "#907aa9", grey = "#cecacd", dark = "#dfdad9",
+        cyan = "#d7827e", green = "#286983", red = "#b4637a", purple = "#907aa9", yellow = "#ea9d34",
+        ring = "purple",
+    }),
+    ["everforest-light"] = full("#fdf6e3", "#5c6a72", {
+        blue = "#3a94c5", lavender = "#8da101", grey = "#bdc3af", dark = "#e6e2cc",
+        cyan = "#35a77c", green = "#8da101", red = "#f85552", purple = "#df69ba", yellow = "#dfa000",
+        ring = "green",
+    }),
     -- Two-colour themes: base (background) and accent (everything else).
     duo = two_tone("#1a1b26", "#c0cbf5"),       -- tokyonight's two main colours
     sand = two_tone("#1b2230", "#d8ceb3"),
@@ -96,6 +117,7 @@ local themes = {
     rust = two_tone("#1e1412", "#d97b4f"),
     ink = two_tone("#121212", "#e8e4d8"),
     paper = two_tone("#e9e4d6", "#2b2b2b"),     -- light
+    sepia = two_tone("#f1e7d0", "#5b4636"),     -- light
     pocket = two_tone("#0f380f", "#9bbc0f"),
 }
 
@@ -214,7 +236,8 @@ function M.apply()
     end
 
     -- xclock follows the theme: there is no xrdb, so Xt apps read ~/.Xdefaults
-    -- directly each time they start. Takes effect on the next xclock launch.
+    -- directly each time they start. Open xclocks are restarted in place
+    -- (~/.config/hypr/scripts/restart-xclock) when it changes.
     do
         local path = os.getenv("HOME") .. "/.Xdefaults"
         local conf = table.concat({
@@ -240,6 +263,7 @@ function M.apply()
             if f then
                 f:write(conf)
                 f:close()
+                os.execute("setsid -f " .. os.getenv("HOME") .. "/.config/hypr/scripts/restart-xclock >/dev/null 2>&1")
             end
         end
     end
@@ -306,6 +330,45 @@ function M.apply()
                 f:close()
             end
         end
+    end
+
+    -- Light or dark: icon theme and GTK's dark preference follow the background, so
+    -- tray and app icons stay visible on light themes. Only switches between the light
+    -- and dark versions of breeze or Papirus; any other icon theme is left alone.
+    do
+        local r, g, b = tonumber(colors.bg:sub(2, 3), 16), tonumber(colors.bg:sub(4, 5), 16), tonumber(colors.bg:sub(6, 7), 16)
+        local light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 128
+        local pairs_ = { -- icon theme -> { light, dark }
+            ["breeze"] = { "breeze", "breeze-dark" }, ["breeze-dark"] = { "breeze", "breeze-dark" },
+            ["Papirus"] = { "Papirus-Light", "Papirus-Dark" }, ["Papirus-Light"] = { "Papirus-Light", "Papirus-Dark" },
+            ["Papirus-Dark"] = { "Papirus-Light", "Papirus-Dark" },
+        }
+        for _, v in ipairs({ "3.0", "4.0" }) do
+            local path = os.getenv("HOME") .. "/.config/gtk-" .. v .. "/settings.ini"
+            local f = io.open(path, "r")
+            if f then
+                local old = f:read("a")
+                f:close()
+                local new = old:gsub("gtk%-icon%-theme%-name=([^\n]*)", function(cur)
+                    local p = pairs_[cur]
+                    return "gtk-icon-theme-name=" .. (p and p[light and 1 or 2] or cur)
+                end):gsub("gtk%-application%-prefer%-dark%-theme=[^\n]*",
+                    "gtk-application-prefer-dark-theme=" .. (light and "false" or "true"))
+                if new ~= old then
+                    f = io.open(path, "w")
+                    if f then f:write(new) f:close() end
+                end
+            end
+        end
+        local gs = io.popen("gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null")
+        local cur = gs and gs:read("l") or ""
+        if gs then gs:close() end
+        cur = cur:gsub("'", "")
+        local p = pairs_[cur]
+        os.execute(string.format(
+            "{ %sgsettings set org.gnome.desktop.interface color-scheme %s; } >/dev/null 2>&1 &",
+            p and ("gsettings set org.gnome.desktop.interface icon-theme '" .. p[light and 1 or 2] .. "'; ") or "",
+            light and "prefer-light" or "prefer-dark"))
     end
 
     -- Qt (Dolphin...), GTK and KDE apps follow the theme too. Runs on every load, so

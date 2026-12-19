@@ -28,7 +28,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
@@ -387,7 +387,7 @@ class Settings(Gtk.ApplicationWindow):
         self.syncing = False  # set while a switch is moved from code, not by a click
         self.slot_hex = {}    # theme slot -> "#rrggbb", for the colour menus' swatches
         self.set_default_size(980, 680)
-        self.theme_name, bg, fg, dark = theme_colours()
+        self.theme_name, bg, fg, dark = self.palette = theme_colours()
 
         self.css = Gtk.CssProvider()
         self.css.load_from_string(CSS % dict(bg=bg, fg=fg, dark=dark))
@@ -528,6 +528,7 @@ class Settings(Gtk.ApplicationWindow):
         self.nav.connect("row-selected", self.on_nav)
         self.nav.select_row(self.nav.get_row_at_index(1))
 
+        self.watch_theme()
         esc = Gtk.EventControllerKey()
         esc.connect("key-pressed", lambda c, k, *_: (self.close(), True)[1] if k == Gdk.KEY_Escape else False)
         self.add_controller(esc)
@@ -1271,6 +1272,28 @@ class Settings(Gtk.ApplicationWindow):
             subprocess.run(["hyprctl", "reload"], capture_output=True)
             GLib.idle_add(self.restyle)
         threading.Thread(target=work, daemon=True).start()
+
+    def watch_theme(self):
+        """Restyle when the theme changes from anywhere (quick settings, an editor...).
+        Watches the folder, since sed -i and editors replace the file."""
+        target = Gio.File.new_for_path(os.path.realpath(THEME))
+        self.theme_monitor = target.get_parent().monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        self.theme_timer = None
+
+        def changed(_m, f, other, _event):
+            names = {f.get_basename(), other.get_basename() if other else None}
+            if target.get_basename() not in names:
+                return
+            if self.theme_timer:
+                GLib.source_remove(self.theme_timer)
+            self.theme_timer = GLib.timeout_add(400, self.theme_changed)
+        self.theme_monitor.connect("changed", changed)
+
+    def theme_changed(self):
+        self.theme_timer = None
+        if theme_colours() != self.palette:
+            self.restyle()
+        return False
 
     def restyle(self):
         self.theme_name, bg, fg, dark = self.palette = theme_colours()
