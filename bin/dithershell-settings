@@ -175,14 +175,17 @@ def all_palettes():
     for line in out.splitlines():
         parts = line.split("\t")
         if len(parts) == 3:
-            pals.setdefault(parts[0], {})[parts[1]] = parts[2][:7]
+            v = parts[2]
+            pals.setdefault(parts[0], {})[parts[1]] = v[:7] if v.startswith("#") else v
+    for name, p in pals.items():
+        p["_name"] = name
     return sorted(pals.items())
 
 
 def draw_preview(cr, w, h, p):
     """A small dithershell desktop in palette p: dithered wallpaper, a terminal window
     with the focus ring, an unfocused window, and the bar."""
-    rgb = lambda k: hex_rgb(p.get(k) or p.get("fg", "#ffffff"))
+    rgb = lambda k: hex_rgb(p.get(k) if str(p.get(k, "")).startswith("#") else p.get("fg", "#ffffff"))
     bg, fg = rgb("bg"), rgb("fg")
     bar_h = 14
     # wallpaper: an ordered dither from bg to fg, darker towards the bottom
@@ -208,14 +211,20 @@ def draw_preview(cr, w, h, p):
         cr.set_source_rgb(*rgb(k))
         cr.rectangle(158, 28 + i * 10, 40 + (i % 2) * 18, 4)
         cr.fill()
-    # focused terminal: ring, gap, window
+    # focused terminal: thick outer ring (text colour), gap, thin inner ring (the
+    # theme's ring colour), window
     x0, y0, x1, y1 = 10, 10, 140, h - bar_h - 10
-    cr.set_source_rgb(*rgb("lavender"))
-    cr.set_line_width(3)
+    cr.set_source_rgb(*fg)
     cr.rectangle(x0, y0, x1 - x0, y1 - y0)
-    cr.stroke()
+    cr.fill()
     cr.set_source_rgb(*bg)
-    cr.rectangle(x0 + 4, y0 + 4, x1 - x0 - 8, y1 - y0 - 8)
+    cr.rectangle(x0 + 3, y0 + 3, x1 - x0 - 6, y1 - y0 - 6)
+    cr.fill()
+    cr.set_source_rgb(*rgb(ring_slot(p)))
+    cr.rectangle(x0 + 5, y0 + 5, x1 - x0 - 10, y1 - y0 - 10)
+    cr.fill()
+    cr.set_source_rgb(*bg)
+    cr.rectangle(x0 + 6, y0 + 6, x1 - x0 - 12, y1 - y0 - 12)
     cr.fill()
     # terminal text: prompt, ls output in the ANSI colours
     lines = [[("green", 10), ("fg", 34)], [("blue", 18), ("cyan", 14), ("purple", 20)],
@@ -251,6 +260,35 @@ def draw_preview(cr, w, h, p):
             cr.rectangle(x, h - 2, n, 2)
             cr.fill()
         x -= 8
+
+
+# lavender last: when a theme reuses a colour, the plainer name (green, blue...) is listed
+RING_SLOTS = ("fg", "blue", "cyan", "green", "red", "purple", "yellow", "lavender")
+RING_FILE = os.path.join(CONF, "ring-colours")
+
+
+def ring_overrides():
+    """{theme: slot} picked in the settings window (look.lua reads the same file)."""
+    out = {}
+    try:
+        with open(RING_FILE) as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 2:
+                    out[parts[0]] = parts[1]
+    except OSError:
+        pass
+    return out
+
+
+def ring_slot(p):
+    """The slot whose colour palette p's inner ring takes."""
+    slot = ring_overrides().get(p.get("_name", ""), p.get("ring", "fg"))
+    return slot if slot in RING_SLOTS else "fg"
+
+
+def is_full(p):
+    return p.get("blue") != p.get("fg") or p.get("green") != p.get("fg")
 
 
 def hex_rgb(c):
@@ -347,6 +385,7 @@ class Settings(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="dithershell")
         self.syncing = False  # set while a switch is moved from code, not by a click
+        self.slot_hex = {}    # theme slot -> "#rrggbb", for the colour menus' swatches
         self.set_default_size(980, 680)
         self.theme_name, bg, fg, dark = theme_colours()
 
@@ -384,6 +423,17 @@ class Settings(Gtk.ApplicationWindow):
                         run(SCRIPTS + "/dnd", "status") == "on", self.on_dnd)
 
         page = self.page("theme", "theme")
+        ring_row = Gtk.Box(spacing=12)
+        self.ring_label = self.label("inner ring", "ds-note")
+        ring_row.append(self.ring_label)
+        self.ring_store = Gtk.StringList()
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("setup", self.colour_item_setup)
+        factory.connect("bind", self.colour_item_bind)
+        self.ring_menu = Gtk.DropDown(model=self.ring_store, factory=factory)
+        self.ring_menu.connect("notify::selected", self.on_ring)
+        ring_row.append(self.ring_menu)
+        page.append(ring_row)
         self.theme_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8)
         page.append(self.theme_box)
         self.theme_note = self.label("", "ds-note")
@@ -401,6 +451,18 @@ class Settings(Gtk.ApplicationWindow):
         self.pal_mode.connect("notify::selected", lambda *_: self.pal_switch.get_active() and self.run_wallpaper(
             "palettize", "on", PAL_MODES[self.pal_mode.get_selected()]))
         mode_row.append(self.pal_mode)
+        # full-colour themes only: the theme colour to recolour with (and the background)
+        self.pal_colours_label = self.label("colour", "ds-note")
+        mode_row.append(self.pal_colours_label)
+        self.pal_slots = []
+        self.pal_store = Gtk.StringList()
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("setup", self.colour_item_setup)
+        factory.connect("bind", self.colour_item_bind)
+        self.pal_colours = Gtk.DropDown(model=self.pal_store, factory=factory)
+        self.pal_colours.connect("notify::selected", self.on_colour)
+        mode_row.append(self.pal_colours)
+        self.show_colours_choice()
         self.pal_note = self.label("", "ds-note")
         self.pal_note.set_valign(Gtk.Align.CENTER)
         mode_row.append(self.pal_note)
@@ -1134,12 +1196,50 @@ class Settings(Gtk.ApplicationWindow):
             after=lambda ok: self.lock_note.set_text("" if ok else "failed, see ~/.local/share/dithershell/build.log"))
 
     # theme
+    def fill_ring_menu(self, pals):
+        """The inner ring menu: the current theme's colours (full-colour themes only)."""
+        p = dict(pals).get(self.theme_name, {})
+        full = bool(p) and is_full(p)
+        self.ring_label.set_visible(full)
+        self.ring_menu.set_visible(full)
+        if not full:
+            return
+        seen, slots = set(), []
+        for slot in RING_SLOTS:
+            if p.get(slot) and p[slot] not in seen:
+                seen.add(p[slot])
+                slots.append(slot)
+        self.slot_hex.update({s: p[s] for s in slots})
+        cur = ring_slot(p)
+        if cur not in slots:  # a reused colour: select the listed slot with that colour
+            cur = next((s for s in slots if p[s] == p.get(cur)), slots[0])
+        self.ring_filling = True
+        self.ring_slots = slots
+        self.ring_store.splice(0, self.ring_store.get_n_items(), slots)
+        self.ring_menu.set_selected(slots.index(cur))
+        self.ring_filling = False
+
+    def on_ring(self, dd, _pspec):
+        if getattr(self, "ring_filling", False):
+            return
+        i = dd.get_selected()
+        if not 0 <= i < len(getattr(self, "ring_slots", [])):
+            return
+        over = ring_overrides()
+        over[self.theme_name] = self.ring_slots[i]
+        with open(RING_FILE, "w") as f:
+            f.write("".join("%s %s\n" % kv for kv in sorted(over.items())))
+        self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
+        self.fill_themes()  # redraw the previews with the new ring
+
     def fill_themes(self):
         self.clear(self.theme_box)
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3,
                            column_spacing=14, row_spacing=14, homogeneous=True)
         flow.add_css_class("ds-themes")
-        for name, pal in all_palettes():
+        pals = all_palettes()
+        self.fill_ring_menu(pals)
+        for name, pal in pals:
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             card.add_css_class("ds-theme")
             if name == self.theme_name:
@@ -1177,6 +1277,7 @@ class Settings(Gtk.ApplicationWindow):
         self.layout.queue_draw()
         self.css.load_from_string(CSS % dict(bg=bg, fg=fg, dark=dark))
         self.title_art.set_colour(fg)
+        self.show_colours_choice()
         self.subtitle.set_text("theme: %s" % self.theme_name)
         self.theme_note.set_text("")
         self.fill_themes()
@@ -1292,6 +1393,52 @@ class Settings(Gtk.ApplicationWindow):
         child.add_css_class("ds-current")
         if link == SOURCE_LINK:
             self.run_wallpaper("apply")
+
+    def show_colours_choice(self):
+        """Fill the colour menu from the current theme; shown for full-colour themes only."""
+        full = run("dithershell-wallpaper", "full") == "yes"
+        self.pal_colours_label.set_visible(full)
+        self.pal_colours.set_visible(full)
+        if not full:
+            return
+        rows = [l.split("\t") for l in run("dithershell-wallpaper", "colour", "list").splitlines()]
+        rows = [r for r in rows if len(r) == 2]
+        cur = run("dithershell-wallpaper", "colour", "status")
+        hexes = dict(run_slots := [(r[0], r[1]) for r in rows])
+        if cur not in hexes:  # a reused colour: select the listed slot with that colour
+            want = run("dithershell-wallpaper", "colour", "list-all")
+            want = dict(l.split("\t") for l in want.splitlines() if "\t" in l).get(cur)
+            cur = next((sl for sl, hx in run_slots if hx == want), cur)
+        self.filling = True
+        self.pal_slots = rows
+        self.slot_hex.update(dict(rows))
+        self.pal_store.splice(0, self.pal_store.get_n_items(), [slot for slot, _hex in rows])
+        names = [slot for slot, _hex in rows]
+        self.pal_colours.set_selected(names.index(cur) if cur in names else 0)
+        self.filling = False
+
+    def colour_item_setup(self, _factory, item):
+        box = Gtk.Box(spacing=8)
+        swatch = Gtk.DrawingArea(content_width=14, content_height=14, valign=Gtk.Align.CENTER)
+        box.append(swatch)
+        box.append(Gtk.Label(xalign=0))
+        item.set_child(box)
+
+    def colour_item_bind(self, _factory, item):
+        box = item.get_child()
+        swatch, label = box.get_first_child(), box.get_last_child()
+        slot = item.get_item().get_string()
+        hexc = self.slot_hex.get(slot, "#000000")
+        label.set_text("text" if slot == "fg" else slot)
+        swatch.set_draw_func(lambda _a, cr, w, h, c=hexc: (cr.set_source_rgb(*hex_rgb(c)), cr.paint()))
+        swatch.queue_draw()
+
+    def on_colour(self, dd, _pspec):
+        if getattr(self, "filling", False):
+            return
+        i = dd.get_selected()
+        if 0 <= i < len(self.pal_slots):
+            self.run_wallpaper("colour", self.pal_slots[i][0])
 
     def palettize_mode(self):
         try:

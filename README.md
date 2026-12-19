@@ -43,6 +43,9 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
 - **Charger plugged in**: the battery tooltip pops up on its own for a few
   seconds with the charging animation.
 - **Theme previews**: the settings window draws a small desktop in each theme.
+- **Window rings**: full-colour themes give the thin inner ring an accent colour
+  (everforest green, gruvbox yellow...); pick another per theme on the settings
+  window's theme page ("inner ring").
 - **Bottom-right corner**: system menu (Wi-Fi, Bluetooth, displays, audio,
   Hyprland settings, session). Session dims the screen and asks before every
   action. Ctrl+Alt+Delete opens it too.
@@ -53,7 +56,9 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   "match desktop wallpaper" makes it follow the desktop one, which is the default.
   **palettize** (settings > wallpaper, or `dithershell-wallpaper palettize on [MODE]`)
   recolours the wallpaper to the theme with [palettize](https://github.com/wagidevnull/palettize),
-  and again after every theme change. The picked image stays untouched
+  and again after every theme change. Full-colour themes recolour in two colours
+  too: the background and one theme colour, picked from the "colour" menu next
+  to the style (text, blue, green and so on). The picked image stays untouched
   (`wallpaper-source`); recoloured copies are cached in `~/.cache/dithershell/wallpapers`.
 - **Screenshots**: Print (screen), Super+Shift+S (region), saved to
   `~/Pictures/Screenshots` and copied.

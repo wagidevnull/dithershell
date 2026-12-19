@@ -37,9 +37,24 @@ local header = "Written by ~/.config/hypr/hyprland/look.lua (theme: " .. T.name 
 -- 3 px bg. Hyprland has a single border, so the rings are stacked from:
 --   sharp shadow (6 px fg)  ->  border (3 px bg)  ->  inner glow (2 px fg)
 -- and the content's own padding gives the last dark band.
--- Same colours focused or not.
+-- Same colours focused or not. Full-colour themes give the inner ring an accent:
+-- the theme's ring slot, or the one picked for this theme in the settings window
+-- (~/.config/dithershell/ring-colours, lines "THEME SLOT").
 ----------------------------------------------------------------------------
 local ring_outer, ring_gap = 6, 3
+local ring_inner = c.fg
+do
+    local slot = c.ring
+    local f = io.open(home .. "/.config/dithershell/ring-colours", "r")
+    if f then
+        for line in f:lines() do
+            local name, s = line:match("^(%S+)%s+(%S+)")
+            if name == T.name then slot = s end
+        end
+        f:close()
+    end
+    if slot and type(c[slot]) == "string" and c[slot]:match("^#%x%x%x%x%x%x$") then ring_inner = c[slot] end
+end
 local frame = ring_outer + ring_gap -- what sits outside the window box
 
 hl.config({
@@ -75,8 +90,8 @@ hl.config({
             enabled = true,
             range = 3,
             render_power = 1,
-            color = rgb(c.fg),
-            color_inactive = rgb(c.fg),
+            color = rgb(ring_inner),
+            color_inactive = rgb(ring_inner),
         },
     },
     group = {

@@ -6,7 +6,7 @@
 
 -- Theme: any name in the themes table below. Pick one here or in the settings window
 -- (theme page); reload Hyprland (hyprctl reload) to apply.
-local theme = "ink"
+local theme = "gruvbox"
 
 -- Blend two "#rrggbb" colours: t = 0 gives a, t = 1 gives b.
 local function mix(a, b, t)
@@ -38,7 +38,9 @@ local function two_tone(base, accent)
     }
 end
 
--- full = a full palette: background, text, and an accent colour per slot
+-- full = a full palette: background, text, and an accent colour per slot.
+-- ring = the slot whose colour the window frame's thin inner ring takes (the thick
+-- outer ring is the text colour); the settings window can pick another per theme.
 local function full(bg, fg, t)
     t.bg, t.fg, t.bar_bg = bg, fg, bg
     return t
@@ -58,26 +60,32 @@ local themes = {
         red = "#f7768e",
         purple = "#ad8ee6",
         yellow = "#e0af68",
+        ring = "blue",
     },
     gruvbox = full("#282828", "#ebdbb2", {
         blue = "#83a598", lavender = "#d5c4a1", grey = "#504945", dark = "#3c3836",
         cyan = "#8ec07c", green = "#b8bb26", red = "#fb4934", purple = "#d3869b", yellow = "#fabd2f",
+        ring = "yellow",
     }),
     nord = full("#2e3440", "#d8dee9", {
         blue = "#81a1c1", lavender = "#88c0d0", grey = "#4c566a", dark = "#3b4252",
         cyan = "#8fbcbb", green = "#a3be8c", red = "#bf616a", purple = "#b48ead", yellow = "#ebcb8b",
+        ring = "cyan",
     }),
     catppuccin = full("#1e1e2e", "#cdd6f4", { -- mocha
         blue = "#89b4fa", lavender = "#b4befe", grey = "#45475a", dark = "#313244",
         cyan = "#89dceb", green = "#a6e3a1", red = "#f38ba8", purple = "#cba6f7", yellow = "#f9e2af",
+        ring = "lavender",
     }),
     rosepine = full("#191724", "#e0def4", {
         blue = "#9ccfd8", lavender = "#c4a7e7", grey = "#403d52", dark = "#26233a",
         cyan = "#ebbcba", green = "#31748f", red = "#eb6f92", purple = "#c4a7e7", yellow = "#f6c177",
+        ring = "purple",
     }),
     everforest = full("#2d353b", "#d3c6aa", {
         blue = "#7fbbb3", lavender = "#a7c080", grey = "#475258", dark = "#3d484d",
         cyan = "#83c092", green = "#a7c080", red = "#e67e80", purple = "#d699b6", yellow = "#dbbc7f",
+        ring = "green",
     }),
     -- Two-colour themes: base (background) and accent (everything else).
     duo = two_tone("#1a1b26", "#c0cbf5"),       -- tokyonight's two main colours
