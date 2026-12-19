@@ -32,8 +32,9 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
 - **Top-right corner**: quick settings (caffeine, do not disturb, theme,
   wallpaper, dithershell). "dithershell" opens the settings window
   (`dithershell-settings`, also in the app launcher): everything from both
-  corners' menus (caffeine, do not disturb, theme, desktop wallpaper, the
-  settings apps, session actions) plus dither fades and lock screen dither
+  corners' menus (caffeine, do not disturb, theme, desktop wallpaper,
+  wi-fi, bluetooth, audio, displays with drag-to-arrange, session actions;
+  HyprMod opens in its own window) plus dither fades and lock screen dither
   on/off (remembered across logins), the lock screen wallpaper, the bar and the
   Qt theme. `dithershell-settings <page>` opens a page directly.
 - **Corner menus close** once the pointer moves away from them.

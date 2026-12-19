@@ -2,7 +2,8 @@
 """dithershell settings window (quick settings > dithershell).
 
   dithershell-settings [page]    page: toggles, theme, wallpaper, effects, lock,
-                                 bar, qt, devices, session
+                                 bar, qt, wifi, bluetooth, audio, displays,
+                                 hyprland, session
 
 Everything from both hot-corner menus plus dithershell's own options: caffeine,
 do not disturb, theme, wallpapers (desktop and lock screen), dither effects,
@@ -12,12 +13,14 @@ changes goes through the same commands as the rest of dithershell
 command line and this window always agree.
 """
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 
 import cairo
 import gi
@@ -31,6 +34,7 @@ HOME = os.path.expanduser("~")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
 THEME = os.path.join(CONF, "theme.lua")
 SCRIPTS = HOME + "/.config/hypr/scripts"
+MONITORS = HOME + "/.config/hypr/monitors.lua"
 DESKTOP_LINK = os.path.join(CONF, "wallpaper")
 LOCK_LINK = os.path.join(CONF, "lock-wallpaper")
 WALLDIR = os.environ.get("WALLPAPER_DIR", HOME + "/Pictures/Wallpapers")
@@ -42,6 +46,56 @@ MATCH = "match desktop"
 
 def run(*cmd):
     return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+
+
+def nmcli(*args):
+    return run("nmcli", *args)
+
+
+def nmcli_rows(*args):
+    """nmcli -t output split into fields (colons inside values are escaped as \\:)."""
+    out = subprocess.run(["nmcli", "-t", "-e", "yes", *args], capture_output=True, text=True).stdout
+    rows = []
+    for line in out.splitlines():
+        fields, cur, esc = [], "", False
+        for ch in line:
+            if esc:
+                cur += ch
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == ":":
+                fields.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        fields.append(cur)
+        rows.append(fields)
+    return rows
+
+
+def bt_powered():
+    return "Powered: yes" in run("bluetoothctl", "show")
+
+
+def bt_devices():
+    devs = []
+    for line in run("bluetoothctl", "devices").splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) < 3 or parts[0] != "Device":
+            continue
+        info = run("bluetoothctl", "info", parts[1])
+        get = lambda k: next((l.split(":", 1)[1].strip() for l in info.splitlines() if l.strip().startswith(k + ":")), "")
+        devs.append(dict(mac=parts[1], name=get("Alias") or parts[2], paired=get("Paired") == "yes",
+                         connected=get("Connected") == "yes", kind=get("Icon").replace("-", " ")))
+    return sorted(devs, key=lambda d: (not d["connected"], not d["paired"], d["name"].lower()))
+
+
+def pactl_json(what):
+    try:
+        return json.loads(run("pactl", "-f", "json", "list", what) or "[]")
+    except ValueError:
+        return []
 
 
 def launch(*cmd):
@@ -78,6 +132,14 @@ button.ds-current { background: %(fg)s; color: %(bg)s; }
 .ds-page { padding: 28px 32px; }
 .ds-heading { font-size: 22px; font-weight: bold; border-bottom: 2px solid %(fg)s; padding-bottom: 6px; margin-bottom: 4px; }
 .ds-row { padding: 10px 0; }
+.ds-sub-heading { margin-top: 14px; opacity: 0.8; border-bottom: 1px solid alpha(%(fg)s, 0.4); padding-bottom: 3px; }
+scale trough { background: %(dark)s; border-radius: 0; min-height: 6px; }
+scale highlight { background: %(fg)s; border-radius: 0; }
+scale slider { background: %(fg)s; border-radius: 0; min-width: 12px; min-height: 18px; box-shadow: none; border: none; }
+dropdown button, spinbutton, entry, passwordentry { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; border-radius: 0; box-shadow: none; }
+spinbutton button { border: none; border-left: 2px solid %(fg)s; }
+popover contents, popover > arrow { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; border-radius: 0; }
+togglebutton:checked, button:checked { background: %(fg)s; color: %(bg)s; }
 .ds-note { opacity: 0.6; font-size: 13px; }
 button { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; border-radius: 0; box-shadow: none; padding: 4px 14px; }
 button:hover { background: %(fg)s; color: %(bg)s; }
@@ -90,6 +152,10 @@ flowboxchild:hover { border-color: alpha(%(fg)s, 0.4); }
 flowboxchild.ds-current { border-color: %(fg)s; }
 scrolledwindow, flowbox, viewport { background: %(bg)s; }
 """
+
+
+def hex_rgb(c):
+    return tuple(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
 
 
 def thumb_path(path):
@@ -250,13 +316,14 @@ class Settings(Gtk.ApplicationWindow):
 
         # system (the bottom-right corner's menu)
         self.group("system")
-        page = self.page("devices", "devices")
-        for name, note, cmd in (("wi-fi", "networks", "nm-connection-editor"),
-                                ("bluetooth", "devices and pairing", "blueman-manager"),
-                                ("displays", "layout, resolution and scale", "nwg-displays"),
-                                ("audio", "outputs, inputs and app volume", "pavucontrol"),
-                                ("hyprland settings", "HyprMod", "hyprmod")):
-            self.app_row(page, name, note, cmd)
+        self.refreshers = {}
+        self.wifi_page()
+        self.bluetooth_page()
+        self.audio_page()
+        self.displays_page()
+
+        page = self.page("hyprland", "hyprland", "Hyprland's own options, in HyprMod")
+        self.button_row(page, "open hyprmod", lambda *_: launch("hyprmod"))
 
         page = self.page("session", "session")
         self.confirm = Gtk.Box(spacing=10, margin_top=12, visible=False)
@@ -271,12 +338,20 @@ class Settings(Gtk.ApplicationWindow):
             page.append(b)
         page.append(self.confirm)
 
-        self.nav.connect("row-selected", lambda lb, row: row and self.stack.set_visible_child_name(row.ds_page))
+        self.nav.connect("row-selected", self.on_nav)
         self.nav.select_row(self.nav.get_row_at_index(1))
 
         esc = Gtk.EventControllerKey()
         esc.connect("key-pressed", lambda c, k, *_: (self.close(), True)[1] if k == Gdk.KEY_Escape else False)
         self.add_controller(esc)
+
+    def on_nav(self, _lb, row):
+        if not row:
+            return
+        self.stack.set_visible_child_name(row.ds_page)
+        refresh = self.refreshers.get(row.ds_page)
+        if refresh:
+            refresh()
 
     def show_page(self, key):
         row = self.nav.get_first_child()
@@ -326,9 +401,10 @@ class Settings(Gtk.ApplicationWindow):
     def text_block(self, title, note):
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         text.append(self.label(title))
-        note_l = self.label(note, "ds-note")
-        note_l.set_wrap(True)
-        text.append(note_l)
+        if note:
+            note_l = self.label(note, "ds-note")
+            note_l.set_wrap(True)
+            text.append(note_l)
         return text
 
     def switch_row(self, parent, title, note, active, cb):
@@ -350,6 +426,543 @@ class Settings(Gtk.ApplicationWindow):
         row.append(b)
         parent.append(row)
 
+    def clear(self, box):
+        child = box.get_first_child()
+        while child:
+            box.remove(child)
+            child = box.get_first_child()
+
+    def item_row(self, parent, title, note, buttons=()):
+        """A row: title and note on the left, buttons (label, callback) on the right."""
+        row = Gtk.Box(spacing=8)
+        row.add_css_class("ds-row")
+        text = self.text_block(title, note)
+        row.append(text)
+        for label, cb in buttons:
+            b = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+            b.connect("clicked", lambda _b, cb=cb: cb())
+            row.append(b)
+        parent.append(row)
+        return row
+
+    def sub_heading(self, parent, text):
+        l = self.label(text, "ds-sub-heading")
+        parent.append(l)
+        return l
+
+    def work(self, fn, done=None):
+        """fn() off the UI thread, then done(result) on it."""
+        def go():
+            try:
+                r = fn()
+            except Exception as e:  # noqa: BLE001 - shown to the user, never fatal
+                r = e
+            if done:
+                GLib.idle_add(done, r)
+        threading.Thread(target=go, daemon=True).start()
+
+    # wi-fi
+    def wifi_page(self):
+        page = self.page("wifi", "wi-fi")
+        self.wifi_switch = self.switch_row(page, "wi-fi", "", nmcli("radio", "wifi") == "enabled", self.on_wifi_radio)
+        self.sub_heading(page, "connected")
+        self.wifi_current = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self.wifi_current)
+        self.sub_heading(page, "networks")
+        bar = Gtk.Box(spacing=10, margin_top=4)
+        scan = Gtk.Button(label="scan")
+        scan.connect("clicked", lambda *_: self.refresh_wifi(rescan=True))
+        bar.append(scan)
+        self.wifi_note = self.label("", "ds-note")
+        self.wifi_note.set_valign(Gtk.Align.CENTER)
+        bar.append(self.wifi_note)
+        page.append(bar)
+        self.wifi_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self.wifi_list)
+        self.refreshers["wifi"] = self.refresh_wifi
+
+    def on_wifi_radio(self, sw, state):
+        return self.switch_command(sw, ["nmcli", "radio", "wifi", "on" if state else "off"], ["nmcli", "radio", "wifi"],
+                                   after=lambda ok: GLib.timeout_add(1500, lambda: self.refresh_wifi() and False),
+                                   on_value="enabled")
+
+    def refresh_wifi(self, rescan=False):
+        self.wifi_note.set_text("scanning" if rescan else "loading")
+
+        def get():
+            if rescan:
+                subprocess.run(["nmcli", "dev", "wifi", "rescan"], capture_output=True)
+                time.sleep(2)
+            nets = {}
+            for f in nmcli_rows("-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list"):
+                if len(f) < 4 or not f[1]:
+                    continue
+                inuse, ssid, signal, sec = f[0] == "*", f[1], int(f[2] or 0), f[3]
+                old = nets.get(ssid)
+                if not old or inuse or signal > old["signal"]:
+                    nets[ssid] = dict(ssid=ssid, inuse=inuse or (old or {}).get("inuse", False), signal=signal,
+                                      secure=bool(sec and sec != "--"))
+            saved = {f[0] for f in nmcli_rows("-f", "NAME,TYPE", "con", "show") if len(f) > 1 and "wireless" in f[1]}
+            return sorted(nets.values(), key=lambda n: (not n["inuse"], -n["signal"])), saved
+        self.work(get, self.show_wifi)
+
+    def show_wifi(self, result):
+        self.clear(self.wifi_list)
+        self.clear(self.wifi_current)
+        if isinstance(result, Exception):
+            self.wifi_note.set_text("couldn't list networks")
+            return
+        nets, saved = result
+        self.wifi_note.set_text("" if nets or self.wifi_switch.get_active() is False else "no networks found")
+        for n in nets[:30]:
+            known = n["ssid"] in saved
+            note = "%d%%%s%s" % (n["signal"], ", secured" if n["secure"] else ", open", ", saved" if known else "")
+            if n["inuse"]:
+                buttons = [("disconnect", lambda n=n: self.wifi_do(["nmcli", "con", "down", "id", n["ssid"]]))]
+            elif known or not n["secure"]:
+                buttons = [("connect", lambda n=n, k=known: self.wifi_do(
+                    ["nmcli", "con", "up", "id", n["ssid"]] if k else ["nmcli", "dev", "wifi", "connect", n["ssid"]]))]
+            else:
+                buttons = [("connect", lambda n=n: self.wifi_password(n["ssid"]))]
+            if known:
+                buttons.append(("forget", lambda n=n: self.wifi_do(["nmcli", "con", "delete", "id", n["ssid"]])))
+            row = self.item_row(self.wifi_current if n["inuse"] else self.wifi_list, n["ssid"], note, buttons)
+            row.ds_ssid = n["ssid"]
+        if not any(n["inuse"] for n in nets):
+            self.label_into(self.wifi_current, "not connected")
+
+    def wifi_password(self, ssid):
+        row = self.wifi_list.get_first_child()
+        while row and getattr(row, "ds_ssid", None) != ssid:
+            row = row.get_next_sibling()
+        if not row:
+            return
+        box = Gtk.Box(spacing=8, margin_bottom=8)
+        entry = Gtk.PasswordEntry(show_peek_icon=True, hexpand=True)
+        go = Gtk.Button(label="join")
+        join = lambda *_: self.wifi_do(["nmcli", "dev", "wifi", "connect", ssid, "password", entry.get_text()])
+        go.connect("clicked", join)
+        entry.connect("activate", join)
+        box.append(entry)
+        box.append(go)
+        self.wifi_list.insert_child_after(box, row)
+        entry.grab_focus()
+
+    def wifi_do(self, cmd):
+        self.wifi_note.set_text("working")
+
+        def done(r):
+            ok = not isinstance(r, Exception) and r.returncode == 0
+            msg = "" if ok else (r.stderr.strip().splitlines() or ["failed"])[-1] if not isinstance(r, Exception) else "failed"
+            self.refresh_wifi()
+            self.wifi_note.set_text(msg.replace("Error: ", "").lower()[:90])
+        self.work(lambda: subprocess.run(cmd, capture_output=True, text=True, timeout=45), done)
+
+    # bluetooth
+    def bluetooth_page(self):
+        page = self.page("bluetooth", "bluetooth")
+        self.bt_switch = self.switch_row(page, "bluetooth", "", bt_powered(), self.on_bt_power)
+        bar = Gtk.Box(spacing=10, margin_top=4)
+        scan = Gtk.Button(label="scan")
+        scan.connect("clicked", lambda *_: self.bt_scan())
+        bar.append(scan)
+        self.bt_note = self.label("", "ds-note")
+        self.bt_note.set_valign(Gtk.Align.CENTER)
+        bar.append(self.bt_note)
+        page.append(bar)
+        self.bt_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self.bt_list)
+        self.refreshers["bluetooth"] = self.refresh_bt
+
+    def on_bt_power(self, sw, state):
+        sw.set_sensitive(False)
+
+        def done(_r):
+            sw.set_sensitive(True)
+            self.show_state(sw, bt_powered())
+            self.refresh_bt()
+        self.work(lambda: subprocess.run(["bluetoothctl", "power", "on" if state else "off"], capture_output=True), done)
+        return True
+
+    def bt_scan(self):
+        self.bt_note.set_text("scanning (10 s)")
+
+        def done(_r):
+            self.bt_note.set_text("")
+            self.refresh_bt()
+        self.work(lambda: subprocess.run(["bluetoothctl", "--timeout", "10", "scan", "on"], capture_output=True), done)
+
+    def refresh_bt(self):
+        self.work(bt_devices, self.show_bt)
+
+    def show_bt(self, devs):
+        self.clear(self.bt_list)
+        if isinstance(devs, Exception):
+            self.bt_note.set_text("couldn't list devices")
+            return
+        if not devs:
+            self.label_into(self.bt_list, "no devices yet: scan to find some" if bt_powered() else "bluetooth is off")
+        for d in devs:
+            mac = d["mac"]
+            if d["connected"]:
+                note, buttons = "connected", [("disconnect", lambda m=mac: self.bt_do(["disconnect", m]))]
+            elif d["paired"]:
+                note, buttons = "paired", [("connect", lambda m=mac: self.bt_do(["connect", m]))]
+            else:
+                note, buttons = "not paired", [("pair", lambda m=mac: self.bt_pair(m))]
+            if d["paired"]:
+                buttons.append(("remove", lambda m=mac: self.bt_do(["remove", m])))
+            self.item_row(self.bt_list, d["name"], note + (", " + d["kind"] if d["kind"] else ""), buttons)
+
+    def label_into(self, box, text):
+        box.append(self.label(text, "ds-note"))
+
+    def bt_do(self, args):
+        self.bt_note.set_text("working")
+
+        def done(r):
+            ok = not isinstance(r, Exception) and r.returncode == 0
+            self.bt_note.set_text("" if ok else "failed")
+            self.refresh_bt()
+        self.work(lambda: subprocess.run(["bluetoothctl", "--timeout", "15", *args], capture_output=True, text=True), done)
+
+    def bt_pair(self, mac):
+        self.bt_note.set_text("pairing")
+
+        def pair():
+            r = subprocess.run(["bluetoothctl", "--agent", "NoInputNoOutput", "--timeout", "25", "pair", mac],
+                               capture_output=True, text=True)
+            if "Pairing successful" not in r.stdout:
+                return False
+            subprocess.run(["bluetoothctl", "trust", mac], capture_output=True)
+            subprocess.run(["bluetoothctl", "--timeout", "15", "connect", mac], capture_output=True)
+            return True
+
+        def done(ok):
+            self.bt_note.set_text("" if ok is True else "pairing failed (devices that need a code aren't supported here)")
+            self.refresh_bt()
+        self.work(pair, done)
+
+    # audio
+    def audio_page(self):
+        page = self.page("audio", "audio")
+        self.audio_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        page.append(self.audio_box)
+        self.refreshers["audio"] = self.refresh_audio
+        self.volume_busy = {}
+
+    def refresh_audio(self):
+        def get():
+            return (pactl_json("sinks"), pactl_json("sources"), pactl_json("sink-inputs"),
+                    run("pactl", "get-default-sink"), run("pactl", "get-default-source"))
+        self.work(get, self.show_audio)
+
+    def show_audio(self, r):
+        self.clear(self.audio_box)
+        if isinstance(r, Exception):
+            self.label_into(self.audio_box, "couldn't read audio devices")
+            return
+        sinks, sources, inputs, dsink, dsource = r
+        sources = [x for x in sources if not x["name"].endswith(".monitor")]
+        for title, devs, default, kind in (("output", sinks, dsink, "sink"), ("input", sources, dsource, "source")):
+            self.sub_heading(self.audio_box, title)
+            for d in devs:
+                name = d["name"]
+                if name == default:
+                    self.volume_row(self.audio_box, d.get("description", name), "default", kind, name, d)
+                else:
+                    self.item_row(self.audio_box, d.get("description", name), "",
+                                  [("use", lambda n=name, k=kind: self.audio_do(["pactl", "set-default-" + k, n]))])
+            if not devs:
+                self.label_into(self.audio_box, "none")
+        self.sub_heading(self.audio_box, "apps")
+        for a in inputs:
+            props = a.get("properties", {})
+            app = props.get("application.name") or props.get("media.name") or "app"
+            self.volume_row(self.audio_box, app, props.get("media.name", ""), "sink-input", str(a["index"]), a)
+        if not inputs:
+            self.label_into(self.audio_box, "nothing playing")
+
+    def volume_row(self, parent, title, note, kind, target, d):
+        row = Gtk.Box(spacing=12)
+        row.add_css_class("ds-row")
+        text = self.text_block(title, note)
+        text.set_size_request(260, -1)
+        text.set_hexpand(False)
+        row.append(text)
+        vol = max([v.get("value_percent", "0%") for v in d.get("volume", {}).values()] or ["0%"],
+                  key=lambda v: int(v.rstrip("%")))
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 150, 1)
+        scale.set_value(int(vol.rstrip("%")))
+        scale.set_hexpand(True)
+        scale.add_mark(100, Gtk.PositionType.BOTTOM, None)
+        scale.connect("value-changed", lambda sc: self.set_volume(kind, target, int(sc.get_value())))
+        row.append(scale)
+        mute = Gtk.ToggleButton(label="mute", active=bool(d.get("mute")), valign=Gtk.Align.CENTER)
+        mute.connect("toggled", lambda b: self.work(lambda: subprocess.run(
+            ["pactl", "set-%s-mute" % kind, target, "1" if b.get_active() else "0"], capture_output=True)))
+        row.append(mute)
+        parent.append(row)
+
+    def set_volume(self, kind, target, percent):
+        """Apply the newest slider value, one pactl call at a time."""
+        key = (kind, target)
+        pending = key in self.volume_busy
+        self.volume_busy[key] = percent
+        if pending:
+            return
+
+        def loop():
+            while True:
+                v = self.volume_busy[key]
+                subprocess.run(["pactl", "set-%s-volume" % kind, target, "%d%%" % v], capture_output=True)
+                if self.volume_busy.get(key) == v:
+                    del self.volume_busy[key]
+                    return
+        threading.Thread(target=loop, daemon=True).start()
+
+    def audio_do(self, cmd):
+        self.work(lambda: subprocess.run(cmd, capture_output=True), lambda _r: self.refresh_audio())
+
+    # displays
+    def displays_page(self):
+        page = self.page("displays", "displays", "saved to ~/.config/hypr/monitors.lua")
+        self.layout = Gtk.DrawingArea(content_height=220, hexpand=True, margin_top=6)
+        self.layout.set_draw_func(self.draw_layout)
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-begin", self.layout_begin)
+        drag.connect("drag-update", self.layout_update)
+        drag.connect("drag-end", lambda *_: self.layout_end())
+        self.layout.add_controller(drag)
+        page.append(self.layout)
+        self.layout_note = self.label("drag to arrange", "ds-note")
+        page.append(self.layout_note)
+        self.disp_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        page.append(self.disp_box)
+        bar = Gtk.Box(spacing=10, margin_top=10)
+        apply_b = Gtk.Button(label="apply")
+        apply_b.connect("clicked", lambda *_: self.apply_displays())
+        bar.append(apply_b)
+        self.disp_note = self.label("", "ds-note")
+        self.disp_note.set_valign(Gtk.Align.CENTER)
+        bar.append(self.disp_note)
+        self.disp_confirm = Gtk.Box(spacing=8, visible=False)
+        bar.append(self.disp_confirm)
+        page.append(bar)
+        self.refreshers["displays"] = self.refresh_displays
+        self.disp_controls = []
+        self.disp_revert = None
+
+    def refresh_displays(self):
+        if self.disp_revert:  # waiting for keep/revert: leave the controls as they are
+            return
+        self.clear(self.disp_box)
+        self.disp_controls = []
+        mons = json.loads(run("hyprctl", "monitors", "all", "-j") or "[]")
+        self.layout_note.set_visible(len(mons) > 1)
+        for m in mons:
+            self.sub_heading(self.disp_box, "%s  %s" % (m["name"], m.get("description", "")))
+            modes = list(dict.fromkeys(m.get("availableModes") or []))
+            current = "%dx%d@%.2fHz" % (m["width"], m["height"], m["refreshRate"])
+            if current not in modes:
+                modes.insert(0, current)
+            mode = Gtk.DropDown.new_from_strings(modes)
+            mode.set_selected(modes.index(current))
+            scales = ["1", "1.25", "1.5", "1.6", "1.75", "2", "2.5", "3"]
+            cur_scale = ("%g" % m["scale"])
+            if cur_scale not in scales:
+                scales.insert(0, cur_scale)
+            scale = Gtk.DropDown.new_from_strings(scales)
+            scale.set_selected(scales.index(cur_scale))
+            x = Gtk.SpinButton.new_with_range(-20000, 20000, 1)
+            x.set_value(m["x"])
+            y = Gtk.SpinButton.new_with_range(-20000, 20000, 1)
+            y.set_value(m["y"])
+            on = Gtk.Switch(active=not m.get("disabled", False), valign=Gtk.Align.CENTER, halign=Gtk.Align.START)
+            grid = Gtk.Grid(column_spacing=12, row_spacing=6, margin_top=4)
+            for r, (lab, w) in enumerate((("mode", mode), ("scale", scale))):
+                grid.attach(self.label(lab, "ds-note"), 0, r, 1, 1)
+                grid.attach(w, 1, r, 2, 1)
+            grid.attach(self.label("position", "ds-note"), 0, 2, 1, 1)
+            grid.attach(x, 1, 2, 1, 1)
+            grid.attach(y, 2, 2, 1, 1)
+            if len(mons) > 1:
+                grid.attach(self.label("on", "ds-note"), 0, 3, 1, 1)
+                grid.attach(on, 1, 3, 1, 1)
+            self.disp_box.append(grid)
+            c = dict(name=m["name"], mode=mode, modes=modes, scale=scale, scales=scales, x=x, y=y, on=on)
+            self.disp_controls.append(c)
+            for w in (x, y):
+                w.connect("value-changed", lambda *_: self.layout.queue_draw())
+            for w in (mode, scale):
+                w.connect("notify::selected", lambda *_: self.layout.queue_draw())
+            on.connect("notify::active", lambda *_: self.layout.queue_draw())
+        self.layout.queue_draw()
+
+    def mon_size(self, c):
+        """Layout size of a monitor: its mode divided by its scale."""
+        mode = c["modes"][c["mode"].get_selected()]
+        w, h = mode.split("@")[0].split("x")
+        sc = float(c["scales"][c["scale"].get_selected()])
+        return int(w) / sc, int(h) / sc
+
+    def layout_view(self, width, height):
+        """Scale and offset mapping layout coordinates into the drawing area."""
+        boxes = [(c["x"].get_value(), c["y"].get_value()) + self.mon_size(c) for c in self.disp_controls]
+        if not boxes:
+            return 1, 0, 0
+        x0 = min(b[0] for b in boxes); y0 = min(b[1] for b in boxes)
+        x1 = max(b[0] + b[2] for b in boxes); y1 = max(b[1] + b[3] for b in boxes)
+        # room around the layout so a monitor can be dragged past the others
+        pad = max(x1 - x0, y1 - y0) * 0.25
+        x0 -= pad; y0 -= pad; x1 += pad; y1 += pad
+        k = min(width / (x1 - x0), height / (y1 - y0))
+        return k, (width - (x1 - x0) * k) / 2 - x0 * k, (height - (y1 - y0) * k) / 2 - y0 * k
+
+    def draw_layout(self, _area, cr, width, height):
+        if getattr(self, "drag_view", None):
+            k, ox, oy = self.drag_view  # keep the view still while dragging
+        else:
+            k, ox, oy = self.layout_view(width, height)
+        if not getattr(self, "palette", None):
+            self.palette = theme_colours()
+        _name, bg, fg, dark = self.palette
+        fg, bg, dark = hex_rgb(fg), hex_rgb(bg), hex_rgb(dark)
+        for c in self.disp_controls:
+            w, h = self.mon_size(c)
+            x, y = c["x"].get_value() * k + ox, c["y"].get_value() * k + oy
+            on = c["on"].get_active()
+            cr.set_source_rgb(*(dark if not on else bg))
+            cr.rectangle(x, y, w * k, h * k)
+            cr.fill()
+            cr.set_source_rgb(*fg)
+            cr.set_line_width(4 if c is getattr(self, "drag_mon", None) else 2)
+            cr.rectangle(x + 1, y + 1, w * k - 2, h * k - 2)
+            cr.stroke()
+            cr.select_font_face("Terminess Nerd Font")
+            cr.set_font_size(13)
+            cr.move_to(x + 8, y + 18)
+            cr.show_text(c["name"])
+            cr.set_font_size(11)
+            cr.move_to(x + 8, y + 34)
+            cr.show_text("%dx%d" % (w, h))
+
+    def layout_begin(self, gesture, sx, sy):
+        self.drag_mon = None
+        if len(self.disp_controls) < 2 or self.disp_revert:
+            return
+        k, ox, oy = self.drag_view = self.layout_view(self.layout.get_width(), self.layout.get_height())
+        lx, ly = (sx - ox) / k, (sy - oy) / k
+        for c in reversed(self.disp_controls):
+            w, h = self.mon_size(c)
+            if c["x"].get_value() <= lx <= c["x"].get_value() + w and c["y"].get_value() <= ly <= c["y"].get_value() + h:
+                self.drag_mon = c
+                self.drag_start = (c["x"].get_value(), c["y"].get_value())
+                break
+        self.layout.queue_draw()
+
+    def layout_update(self, gesture, dx, dy):
+        c = getattr(self, "drag_mon", None)
+        if not c:
+            return
+        k = self.drag_view[0]
+        x, y = self.drag_start[0] + dx / k, self.drag_start[1] + dy / k
+        w, h = self.mon_size(c)
+        # snap edges to the other monitors' edges when close
+        snap = 30 / k
+        for o in self.disp_controls:
+            if o is c:
+                continue
+            ow, oh = self.mon_size(o)
+            ox_, oy_ = o["x"].get_value(), o["y"].get_value()
+            for edge, target in ((x, ox_ + ow), (x + w, ox_), (x, ox_), (x + w, ox_ + ow)):
+                if abs(edge - target) < snap:
+                    x += target - edge
+                    break
+            for edge, target in ((y, oy_ + oh), (y + h, oy_), (y, oy_), (y + h, oy_ + oh)):
+                if abs(edge - target) < snap:
+                    y += target - edge
+                    break
+        c["x"].set_value(round(x))
+        c["y"].set_value(round(y))
+
+    def layout_end(self):
+        c = getattr(self, "drag_mon", None)
+        self.drag_mon = None
+        self.drag_view = None
+        if c:
+            # Hyprland wants the layout to start at 0,0: shift everything so the top-left monitor is there
+            mx = min(o["x"].get_value() for o in self.disp_controls)
+            my = min(o["y"].get_value() for o in self.disp_controls)
+            for o in self.disp_controls:
+                o["x"].set_value(o["x"].get_value() - mx)
+                o["y"].set_value(o["y"].get_value() - my)
+        self.layout.queue_draw()
+
+    def display_rules(self):
+        rules = []
+        for c in self.disp_controls:
+            if not c["on"].get_active():
+                rules.append('hl.monitor({ output = "%s", disabled = true })' % c["name"])
+                continue
+            mode = c["modes"][c["mode"].get_selected()].replace("Hz", "")
+            rules.append('hl.monitor({ output = "%s", mode = "%s", position = "%dx%d", scale = %s })' % (
+                c["name"], mode, c["x"].get_value(), c["y"].get_value(), c["scales"][c["scale"].get_selected()]))
+        return rules
+
+    def apply_displays(self):
+        if self.disp_revert:
+            return
+        old = []
+        for m in json.loads(run("hyprctl", "monitors", "all", "-j") or "[]"):
+            if m.get("disabled"):
+                old.append('hl.monitor({ output = "%s", disabled = true })' % m["name"])
+            else:
+                old.append('hl.monitor({ output = "%s", mode = "%dx%d@%.3f", position = "%dx%d", scale = %g })' % (
+                    m["name"], m["width"], m["height"], m["refreshRate"], m["x"], m["y"], m["scale"]))
+        new = self.display_rules()
+        for r in new:
+            run("hyprctl", "eval", r)
+        self.disp_revert = old
+        self.disp_left = 15
+        self.clear(self.disp_confirm)
+        keep = Gtk.Button(label="keep")
+        keep.connect("clicked", lambda *_: self.keep_displays(new))
+        back = Gtk.Button(label="revert")
+        back.connect("clicked", lambda *_: self.revert_displays())
+        self.disp_confirm.append(keep)
+        self.disp_confirm.append(back)
+        self.disp_confirm.set_visible(True)
+        self.disp_note.set_text("keep? reverting in 15 s")
+        GLib.timeout_add(1000, self.tick_displays)
+
+    def tick_displays(self):
+        if not self.disp_revert:
+            return False
+        self.disp_left -= 1
+        if self.disp_left <= 0:
+            self.revert_displays()
+            return False
+        self.disp_note.set_text("keep? reverting in %d s" % self.disp_left)
+        return True
+
+    def keep_displays(self, rules):
+        self.disp_revert = None
+        self.disp_confirm.set_visible(False)
+        with open(MONITORS, "w") as f:
+            f.write("-- Written by dithershell settings (displays). Per machine, not in git.\n")
+            f.write("\n".join(rules) + "\n")
+        self.disp_note.set_text("saved")
+        self.refresh_displays()
+
+    def revert_displays(self):
+        for r in self.disp_revert or []:
+            run("hyprctl", "eval", r)
+        self.disp_revert = None
+        self.disp_confirm.set_visible(False)
+        self.disp_note.set_text("reverted")
+        self.refresh_displays()
+
     # switches
     def in_background(self, cmd, done):
         def work():
@@ -363,7 +976,7 @@ class Settings(Gtk.ApplicationWindow):
         sw.set_state(on)
         self.syncing = False
 
-    def switch_command(self, sw, cmd, status, before=None, after=None):
+    def switch_command(self, sw, cmd, status, before=None, after=None, on_value="on"):
         """Run cmd off the UI thread; the switch then shows what status reports."""
         sw.set_sensitive(False)
         if before:
@@ -371,7 +984,7 @@ class Settings(Gtk.ApplicationWindow):
 
         def done(ok):
             sw.set_sensitive(True)
-            self.show_state(sw, run(*status) == "on")
+            self.show_state(sw, run(*status) == on_value)
             if after:
                 after(ok)
         self.in_background(cmd, done)
@@ -432,7 +1045,8 @@ class Settings(Gtk.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def restyle(self):
-        self.theme_name, bg, fg, dark = theme_colours()
+        self.theme_name, bg, fg, dark = self.palette = theme_colours()
+        self.layout.queue_draw()
         self.css.load_from_string(CSS % dict(bg=bg, fg=fg, dark=dark))
         self.title_art.set_colour(fg)
         self.subtitle.set_text("theme: %s" % self.theme_name)
@@ -539,6 +1153,7 @@ class App(Gtk.Application):
         if len(sys.argv) > 1:
             win.show_page(sys.argv[1])
         win.present()
+        win.nav.grab_focus()
 
 
 if __name__ == "__main__":
