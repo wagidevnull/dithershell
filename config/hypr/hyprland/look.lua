@@ -354,6 +354,12 @@ local lockfade = io.open((os.getenv("XDG_DATA_HOME") or home .. "/.local/share")
 -- lock screen wallpaper: its own link (settings menu > lock screen wallpaper);
 -- starts out matching the desktop (a relative link to the desktop's link)
 os.execute('l="' .. home .. '/.config/dithershell/lock-wallpaper"; [ -e "$l" ] || [ -L "$l" ] || ln -s wallpaper "$l"')
+
+-- Wallpaper recolouring (palettize, settings window > wallpaper): after a theme change the
+-- wallpaper is recoloured to the new theme. Does nothing when recolouring is off or the
+-- recoloured copy is already showing.
+os.execute('[ -f "' .. home .. '/.config/dithershell/palettize" ] && setsid -f ' .. home ..
+    '/.local/bin/dithershell-wallpaper apply >/dev/null 2>&1')
 write(home .. "/.config/hypr/hyprlock.conf", "# " .. header .. "\n" .. ([[
 general {
     hide_cursor = true

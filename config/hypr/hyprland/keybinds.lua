@@ -132,7 +132,9 @@ create_bind(vars.kbPinWindow, hl.dsp.window.pin())
 create_bind(vars.kbWindowFullscreen, hl.dsp.window.fullscreen({ mode = "fullscreen" }))
 create_bind(vars.kbWindowBorderedFullscreen, hl.dsp.window.fullscreen({ mode = "maximized" }))
 create_bind(vars.kbToggleWindowFloating, hl.dsp.window.float())
-create_bind(vars.kbCloseWindow, hl.dsp.window.close())
+-- closes an open rofi menu first (it has the keyboard, so this would otherwise close
+-- the window behind it), else the focused window
+create_bind(vars.kbCloseWindow, hl.dsp.exec_cmd("pkill -x rofi || hyprctl dispatch 'hl.dsp.window.close()'"))
 
 -- Special workspace toggles
 create_bind(vars.kbSpecialWs, fn.toggle("specialws"))

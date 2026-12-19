@@ -38,6 +38,8 @@ MONITORS = HOME + "/.config/hypr/monitors.lua"
 BAR_POS = os.path.join(CONF, "bar-position")
 DESKTOP_LINK = os.path.join(CONF, "wallpaper")
 LOCK_LINK = os.path.join(CONF, "lock-wallpaper")
+SOURCE_LINK = os.path.join(CONF, "wallpaper-source")  # the picked image; "wallpaper" is what's shown
+PAL_MODES = ("ordered", "dither", "smooth", "flat")
 WALLDIR = os.environ.get("WALLPAPER_DIR", HOME + "/Pictures/Wallpapers")
 THUMBS = os.path.join(os.environ.get("XDG_CACHE_HOME", HOME + "/.cache"), "dithershell/thumbs")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
@@ -151,6 +153,7 @@ switch:checked slider { background: %(bg)s; }
 flowboxchild { padding: 4px; border: 3px solid transparent; border-radius: 0; background: none; }
 flowboxchild:hover { border-color: alpha(%(fg)s, 0.4); }
 flowboxchild.ds-current { border-color: %(fg)s; }
+.ds-themes flowboxchild { border: none; outline: none; padding: 0; background: none; }
 .ds-theme { padding: 6px; border: 2px solid transparent; }
 .ds-theme:hover { border-color: alpha(%(fg)s, 0.4); }
 .ds-theme.ds-current { border-color: %(fg)s; }
@@ -388,7 +391,21 @@ class Settings(Gtk.ApplicationWindow):
         self.fill_themes()
 
         page = self.page("wallpaper", "wallpaper", WALLDIR.replace(HOME, "~"))
-        self.desk_flow = self.wallpaper_grid(page, DESKTOP_LINK, match=False)
+        pal_on = run("dithershell-wallpaper", "palettize", "status") == "on"
+        self.pal_switch = self.switch_row(page, "palettize", "recolour the wallpaper to the theme",
+                                          pal_on, self.on_palettize)
+        mode_row = Gtk.Box(spacing=12)
+        mode_row.append(self.label("style", "ds-note"))
+        self.pal_mode = Gtk.DropDown.new_from_strings(list(PAL_MODES))
+        self.pal_mode.set_selected(PAL_MODES.index(self.palettize_mode()))
+        self.pal_mode.connect("notify::selected", lambda *_: self.pal_switch.get_active() and self.run_wallpaper(
+            "palettize", "on", PAL_MODES[self.pal_mode.get_selected()]))
+        mode_row.append(self.pal_mode)
+        self.pal_note = self.label("", "ds-note")
+        self.pal_note.set_valign(Gtk.Align.CENTER)
+        mode_row.append(self.pal_note)
+        page.append(mode_row)
+        self.desk_flow = self.wallpaper_grid(page, SOURCE_LINK, match=False)
 
         # look
         self.group("look")
@@ -1121,6 +1138,7 @@ class Settings(Gtk.ApplicationWindow):
         self.clear(self.theme_box)
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3,
                            column_spacing=14, row_spacing=14, homogeneous=True)
+        flow.add_css_class("ds-themes")
         for name, pal in all_palettes():
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             card.add_css_class("ds-theme")
@@ -1149,8 +1167,8 @@ class Settings(Gtk.ApplicationWindow):
             src = re.sub(r'^local theme *= *"[^"]*"', 'local theme = "%s"' % name, src, count=1, flags=re.M)
             with open(target, "w") as f:
                 f.write(src)
-            subprocess.run(["hyprctl", "reload"], capture_output=True)  # look.lua re-runs theme.apply()
-            subprocess.run([SCRIPTS + "/restart-bar"])
+            # look.lua re-runs theme.apply() and restarts the bar itself (its config names the theme)
+            subprocess.run(["hyprctl", "reload"], capture_output=True)
             GLib.idle_add(self.restyle)
         threading.Thread(target=work, daemon=True).start()
 
@@ -1272,13 +1290,38 @@ class Settings(Gtk.ApplicationWindow):
             c.remove_css_class("ds-current")
             c = c.get_next_sibling()
         child.add_css_class("ds-current")
-        if link == DESKTOP_LINK:
-            subprocess.run(["pkill", "-x", "swaybg"])
-            launch("swaybg", "-m", "fill", "-i", DESKTOP_LINK)
-            # the lock screen's "match desktop" tile shows the desktop wallpaper
-            first = self.lock_flow.get_first_child()
-            if first is not None and first.ds_value == MATCH:
-                self.load_thumbs([(first.ds_pic, os.path.realpath(DESKTOP_LINK))])
+        if link == SOURCE_LINK:
+            self.run_wallpaper("apply")
+
+    def palettize_mode(self):
+        try:
+            with open(os.path.join(CONF, "palettize")) as f:
+                m = f.read().strip()
+        except OSError:
+            m = ""
+        return m if m in PAL_MODES else "ordered"
+
+    def on_palettize(self, sw, state):
+        if state:
+            cmd = ["dithershell-wallpaper", "palettize", "on", PAL_MODES[self.pal_mode.get_selected()]]
+        else:
+            cmd = ["dithershell-wallpaper", "palettize", "off"]
+        return self.switch_command(sw, cmd, ["dithershell-wallpaper", "palettize", "status"],
+                                   before=lambda: state and self.pal_note.set_text("recolouring"),
+                                   after=lambda ok: self.wallpaper_done(ok))
+
+    def run_wallpaper(self, *args):
+        """dithershell-wallpaper ARGS in the background (recolouring takes a few seconds)."""
+        self.pal_note.set_text("recolouring" if self.pal_switch.get_active() else "")
+        self.work(lambda: subprocess.run(["dithershell-wallpaper", *args], capture_output=True).returncode == 0,
+                  self.wallpaper_done)
+
+    def wallpaper_done(self, ok):
+        self.pal_note.set_text("" if ok is True else "recolouring failed")
+        # the lock screen's "match desktop" tile shows what the desktop shows
+        first = self.lock_flow.get_first_child()
+        if first is not None and first.ds_value == MATCH:
+            self.load_thumbs([(first.ds_pic, os.path.realpath(DESKTOP_LINK))])
 
 
 class App(Gtk.Application):

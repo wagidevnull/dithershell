@@ -21,13 +21,18 @@ case "$choice" in
     caffeine*) "$scripts/caffeine" toggle ;;
     "do not disturb"*) "$scripts/dnd" toggle ;;
     theme*)
-        pick=$(THEME="$theme_file" lua -e 'for _, n in ipairs(dofile(os.getenv("THEME")).themes) do print(n) end' </dev/null |
-            rofi -dmenu -i -p theme -select "$theme") || exit 0
-        [ -n "$pick" ] && [ "$pick" != "$theme" ] || exit 0
-        # theme_file is a symlink into the dithershell repo: edit the target so the link survives
-        sed -i "s/^local theme *= *\"[^\"]*\"/local theme = \"$pick\"/" "$(readlink -f "$theme_file")"
-        hyprctl reload >/dev/null   # look.lua re-runs theme.apply()
-        pkill -x waybar; setsid -f waybar >/dev/null 2>&1 ;;
+        # stays open: Enter applies a theme and shows the list again; Esc (or mod+q) closes it
+        while :; do
+            pick=$(THEME="$theme_file" lua -e 'for _, n in ipairs(dofile(os.getenv("THEME")).themes) do print(n) end' </dev/null |
+                rofi -dmenu -i -no-custom -p theme -select "$theme") || exit 0
+            [ -n "$pick" ] || exit 0
+            if [ "$pick" != "$theme" ]; then
+                # theme_file is a symlink into the dithershell repo: edit the target so the link survives
+                sed -i "s/^local theme *= *\"[^\"]*\"/local theme = \"$pick\"/" "$(readlink -f "$theme_file")"
+                hyprctl reload >/dev/null   # look.lua re-runs theme.apply() and restarts the bar
+                theme=$pick
+            fi
+        done ;;
     wallpaper) exec dithershell-wallpaper ;;
     dithershell) setsid -f dithershell-settings >/dev/null 2>&1 ;;
 esac

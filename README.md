@@ -51,6 +51,10 @@ Then log in to Hyprland (or `hyprctl reload` if it is already running).
   The lock screen has its own, `~/.config/dithershell/lock-wallpaper`
   (dithershell settings > lock screen, or `dithershell-wallpaper --lock`);
   "match desktop wallpaper" makes it follow the desktop one, which is the default.
+  **palettize** (settings > wallpaper, or `dithershell-wallpaper palettize on [MODE]`)
+  recolours the wallpaper to the theme with [palettize](https://github.com/wagidevnull/palettize),
+  and again after every theme change. The picked image stays untouched
+  (`wallpaper-source`); recoloured copies are cached in `~/.cache/dithershell/wallpapers`.
 - **Screenshots**: Print (screen), Super+Shift+S (region), saved to
   `~/Pictures/Screenshots` and copied.
 - **Dither fades**: windows, rofi menus and popups build in and dissolve out

@@ -1,66 +1,146 @@
 #!/bin/sh
-# Pick a wallpaper with rofi, optionally recolour it to the theme with palettize,
-# and remember it for next login.
-#   dithershell-wallpaper          desktop: ~/.config/dithershell/wallpaper, shown by swaybg
-#   dithershell-wallpaper --lock   lock screen: ~/.config/dithershell/lock-wallpaper, read by
-#                                  hyprlock each time it locks. "match desktop" links it to
-#                                  the desktop link, so it follows later desktop changes.
+# Desktop and lock screen wallpaper, with optional palettize recolouring to the theme.
+#   dithershell-wallpaper              pick the desktop wallpaper with rofi
+#   dithershell-wallpaper --lock       pick the lock screen wallpaper ("match desktop" follows
+#                                      the desktop, recolouring included)
+#   dithershell-wallpaper set FILE     use FILE as the desktop wallpaper
+#   dithershell-wallpaper apply        show the picked wallpaper, recoloured if palettize is on
+#                                      (look.lua runs this at every reload, so a theme change
+#                                      recolours it)
+#   dithershell-wallpaper palettize on [MODE] | off | status
+#                                      MODE: ordered (default), dither, smooth or flat
+#
+# Files in ~/.config/dithershell:
+#   wallpaper-source   link to the picked image
+#   wallpaper          link to what swaybg shows: the picked image, or its recoloured copy in
+#                      ~/.cache/dithershell/wallpapers (NAME-THEME-MODE.png, made once)
+#   palettize          palettize mode, if recolouring is on
+#   lock-wallpaper     hyprlock's wallpaper (a link to "wallpaper" = match desktop)
 
 dir="${WALLPAPER_DIR:-$HOME/Pictures/Wallpapers}"
-link="$HOME/.config/dithershell/wallpaper"
-lock=
-if [ "$1" = "--lock" ]; then
-    lock=1
-    link="$HOME/.config/dithershell/lock-wallpaper"
-fi
+conf="$HOME/.config/dithershell"
+source_link="$conf/wallpaper-source"
+shown="$conf/wallpaper"
+mode_file="$conf/palettize"
+cache="$HOME/.cache/dithershell/wallpapers"
+theme_file="$conf/theme.lua"
 match="match desktop wallpaper"
+
+palettize_mode() {
+    [ -f "$mode_file" ] || return 1
+    m=$(head -n1 "$mode_file")
+    case "$m" in dither|ordered|smooth|flat) printf '%s' "$m" ;; *) printf ordered ;; esac
+}
+
+# The theme's name and palettize colours: two-colour themes give their two colours;
+# full themes their background, text and main accents.
+theme_colours() {
+    THEME="$theme_file" lua -e '
+        local t = dofile(os.getenv("THEME"))
+        local c = t.colors
+        local list = { c.bg, c.fg }
+        if c.blue ~= c.fg or c.green ~= c.fg then
+            list = { c.bg, c.dark, c.blue, c.green, c.purple, c.yellow, c.fg }
+        end
+        print(t.name)
+        print(table.concat(list, ","))' </dev/null
+}
+
+# show FILE: point the wallpaper link at FILE and restart swaybg if it changed
+show() {
+    [ "$(readlink "$shown")" = "$1" ] && return 0
+    ln -sfn "$1" "$shown.new" && mv -Tf "$shown.new" "$shown"
+    pkill -x swaybg
+    i=0; while pgrep -x swaybg >/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+    pkill -KILL -x swaybg 2>/dev/null
+    # started by Hyprland, so it gets a clean signal mask (a later pkill can stop it)
+    hyprctl dispatch "hl.dsp.exec_cmd(\"swaybg -m fill -i $shown\")" >/dev/null 2>&1 ||
+        setsid -f swaybg -m fill -i "$shown" >/dev/null 2>&1
+}
+
+apply() {
+    exec 9>"${XDG_RUNTIME_DIR:-/tmp}/dithershell-wallpaper.lock"
+    flock 9
+    # first run: the current wallpaper becomes the picked one
+    if [ ! -e "$source_link" ] && [ -e "$shown" ]; then
+        cur=$(readlink -f "$shown")
+        case "$cur" in "$cache"/*) ;; *) ln -sfn "$cur" "$source_link" ;; esac
+    fi
+    src=$(readlink -f "$source_link") || return 1
+    [ -f "$src" ] || return 1
+    if mode=$(palettize_mode) && command -v palettize >/dev/null; then
+        tc=$(theme_colours); name=$(printf '%s\n' "$tc" | sed -n 1p); colours=$(printf '%s\n' "$tc" | sed -n 2p)
+        base=$(basename "$src"); base=${base%.*}
+        out="$cache/$base-$name-$mode.png"
+        if [ ! -f "$out" ]; then
+            mkdir -p "$cache"
+            notify-send -a Wallpaper "Recolouring $base" "$name, $mode" 2>/dev/null
+            # ordered and smooth only work as a brightness map (--luma); dither and flat use
+            # palettize's default: brightness for two colours, nearest colour for more
+            map=; case "$mode" in ordered|smooth) map=--luma ;; esac
+            palettize "$src" -c "$colours" -m "$mode" $map -s 2 -o "$out.tmp.png" >/dev/null 2>&1 &&
+                mv -f "$out.tmp.png" "$out" || {
+                rm -f "$out.tmp.png"
+                notify-send -u critical -a Wallpaper "palettize failed" "$base" 2>/dev/null
+                show "$src"; return 1
+            }
+        fi
+        show "$out"
+    else
+        show "$src"
+    fi
+}
+
+case "$1" in
+    apply) apply; exit ;;
+    set)
+        [ -f "$2" ] || { echo "no such file: $2" >&2; exit 1; }
+        ln -sfn "$(readlink -f "$2")" "$source_link"
+        apply; exit ;;
+    palettize)
+        case "$2" in
+            on) printf '%s\n' "${3:-ordered}" > "$mode_file"; apply ;;
+            off) rm -f "$mode_file"; apply ;;
+            status) palettize_mode >/dev/null && echo on || echo off ;;
+            *) echo "usage: dithershell-wallpaper palettize on [MODE] | off | status" >&2; exit 2 ;;
+        esac
+        exit ;;
+esac
+
+lock=
+[ "$1" = "--lock" ] && lock=1
+pal=$(palettize_mode >/dev/null && echo on || echo off)
 
 choice=$(
     {
-        [ -n "$lock" ] && printf '%s\0icon\037%s\n' "$match" "$HOME/.config/dithershell/wallpaper"
+        if [ -n "$lock" ]; then
+            printf '%s\0icon\037%s\n' "$match" "$shown"
+        elif command -v palettize >/dev/null; then
+            printf 'palettize: %s\n' "$pal"
+        fi
         find "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
             -printf '%f\n' | sort -V |
         while IFS= read -r f; do
             printf '%s\0icon\037%s\n' "$f" "$dir/$f"
         done
     } |
-    rofi -dmenu -i -show-icons -p "${lock:+Lock }Wallpaper" \
+    rofi -dmenu -i -show-icons -p "${lock:+lock }wallpaper" \
         -theme-str 'element-icon { size: 4em; } listview { lines: 6; }'
 ) || exit 0
 
-if [ -n "$lock" ] && [ "$choice" = "$match" ]; then
-    ln -sfn wallpaper "$link"   # relative: always whatever the desktop shows
-    exit 0
+case "$choice" in
+    "palettize: on") exec "$0" palettize off ;;
+    "palettize: off") exec "$0" palettize on ;;
+esac
+
+if [ -n "$lock" ]; then
+    if [ "$choice" = "$match" ]; then
+        ln -sfn wallpaper "$conf/lock-wallpaper"   # relative: whatever the desktop shows
+    elif [ -f "$dir/$choice" ]; then
+        ln -sfn "$dir/$choice" "$conf/lock-wallpaper"
+    fi
+    exit 0   # hyprlock reads it at the next lock
 fi
 
 [ -n "$choice" ] && [ -f "$dir/$choice" ] || exit 1
-img="$dir/$choice"
-
-# Offer to recolour it, unless it already is a palettize result for this theme
-theme=$(sed -n 's/^local theme *= *"\([^"]*\)".*/\1/p' "$HOME/.config/dithershell/theme.lua" 2>/dev/null | head -n1)
-case "$choice" in
-    *-"$theme".png) ;;
-    *)
-        if command -v palettize >/dev/null; then
-            how=$(printf 'as is\npalettize (dither)\npalettize (ordered)\npalettize (smooth)\n' |
-                rofi -dmenu -i -p "${theme:-theme} colours?" -l 4) || exit 0
-            case "$how" in
-                "palettize ("*)
-                    mode=${how#palettize (}; mode=${mode%)}
-                    out="$dir/${choice%.*}-$theme.png"
-                    notify-send -a Wallpaper "Recolouring $choice" "palettize, $mode" 2>/dev/null
-                    palettize "$img" -m "$mode" -s 2 -o "$out" >/dev/null 2>&1 || {
-                        notify-send -u critical -a Wallpaper "palettize failed" "$choice" 2>/dev/null
-                        exit 1
-                    }
-                    img="$out"
-                    ;;
-            esac
-        fi
-        ;;
-esac
-
-ln -sfn "$img" "$link"
-[ -n "$lock" ] && exit 0   # hyprlock reads it at the next lock
-pkill -x swaybg
-setsid -f swaybg -m fill -i "$link" >/dev/null 2>&1
+exec "$0" set "$dir/$choice"
