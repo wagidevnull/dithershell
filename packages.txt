@@ -82,6 +82,8 @@ adwaita-cursors
 python
 xorg-xclock
 
+# login screen, optional (dithershell-sddm install): sddm, qt6-declarative
+
 # default apps (variables.lua: browser, fileExplorer)
 firefox
 thunar

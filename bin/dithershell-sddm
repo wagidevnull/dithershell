@@ -1,0 +1,85 @@
+#!/bin/sh
+# Login screen (SDDM) in the dithershell look: the lock screen's box, theme colours and
+# lock screen wallpaper.
+#   dithershell-sddm install   copy the theme to /usr/share/sddm/themes/dithershell and make
+#                              it SDDM's theme (asks for your password). Run again after
+#                              pulling dithershell to update the theme files.
+#   dithershell-sddm sync      copy the current theme colours, clock format and lock screen
+#                              wallpaper for SDDM (no root). look.lua and dithershell-wallpaper
+#                              run it, so theme and wallpaper changes carry over.
+#   dithershell-sddm status    on if SDDM uses the theme, else off
+#   dithershell-sddm test      show the login screen in a window (sddm-greeter test mode)
+#   dithershell-sddm remove    back to SDDM's default theme
+#
+# SDDM can't read your home folder, so sync writes to /var/lib/dithershell/sddm (yours,
+# made by install); the theme's theme.conf.user links to the theme.conf there.
+
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+src="$here/../share/sddm/dithershell"
+dest=/usr/share/sddm/themes/dithershell
+state=/var/lib/dithershell/sddm
+sddmconf=/etc/sddm.conf.d/dithershell.conf
+conf="$HOME/.config/dithershell"
+
+sync() {
+    [ -d "$state" ] && [ -w "$state" ] || return 0
+    umask 022
+    # colours: the lock screen's (text, background, and its red slot for a failed login)
+    colours=$(THEME="$conf/theme.lua" lua -e '
+        local t = dofile(os.getenv("THEME"))
+        local c = t.colors
+        print(t.name) print(c.bg) print(c.fg) print(c.red or c.grey)' </dev/null) || return 1
+    name=$(echo "$colours" | sed -n 1p)
+    clock=24h; [ -e "$conf/clock-12h" ] && clock=12h
+
+    wall=$(readlink -f "$conf/lock-wallpaper" 2>/dev/null || true)
+    [ -f "$wall" ] || wall=$(readlink -f "$src/background.png")
+    if ! cmp -s "$wall" "$state/background"; then
+        cp -f "$wall" "$state/background.new" && mv -f "$state/background.new" "$state/background"
+    fi
+
+    new=$(printf '%s\n' \
+        "# Written by dithershell-sddm sync (theme: $name). Edits are overwritten." \
+        "[General]" \
+        "background=$state/background" \
+        "bg=$(echo "$colours" | sed -n 2p)" \
+        "fg=$(echo "$colours" | sed -n 3p)" \
+        "fail=$(echo "$colours" | sed -n 4p)" \
+        "clock=$clock")
+    if [ "$(cat "$state/theme.conf" 2>/dev/null)" != "$new" ]; then
+        printf '%s\n' "$new" > "$state/theme.conf.new" && mv -f "$state/theme.conf.new" "$state/theme.conf"
+    fi
+}
+
+case "${1:-}" in
+    sync) sync ;;
+    status) [ -f "$sddmconf" ] && [ -d "$dest" ] && echo on || echo off ;;
+    install)
+        [ -d "$src" ] || { echo "no theme files at $src" >&2; exit 1; }
+        command -v sddm >/dev/null || { echo "sddm is not installed" >&2; exit 1; }
+        pkexec "$(readlink -f "$0")" root-install "$(id -un)" "$(readlink -f "$src")"
+        sync
+        echo "installed: SDDM uses the dithershell theme from the next login screen" ;;
+    remove)
+        pkexec "$(readlink -f "$0")" root-remove
+        echo "removed: SDDM is back to its default theme" ;;
+    test)
+        d=$dest; [ -d "$d" ] || d=$(readlink -f "$src")
+        exec sddm-greeter-qt6 --test-mode --theme "$d" ;;
+    root-install)  # through pkexec: root-install USER THEME-DIR
+        [ "$(id -u)" = 0 ] || exit 1
+        user=$2 from=$3
+        rm -rf "$dest.new"
+        cp -rL "$from" "$dest.new"   # -L: the bundled wallpaper is a link into the repo
+        ln -sfn "$state/theme.conf" "$dest.new/theme.conf.user"
+        rm -rf "$dest" && mv "$dest.new" "$dest"
+        mkdir -p "$state" && chown "$user": "$state" && chmod 755 "$state" /var/lib/dithershell
+        mkdir -p "${sddmconf%/*}"
+        printf '%s\n' "# dithershell-sddm install" "[Theme]" "Current=dithershell" > "$sddmconf" ;;
+    root-remove)
+        [ "$(id -u)" = 0 ] || exit 1
+        rm -rf "$dest" "$state" "$sddmconf"
+        rmdir /var/lib/dithershell 2>/dev/null || true ;;
+    *) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac
