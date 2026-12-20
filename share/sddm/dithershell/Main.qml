@@ -50,12 +50,21 @@ Rectangle {
         if (busy || userInput.text === "") return
         failed = false
         busy = true
+        busyTimeout.restart()
         sddm.login(userInput.text, passwordInput.text, sessionIndex)
+    }
+
+    // no answer from the daemon (sddm-greeter --test-mode has none): let Enter work again
+    Timer {
+        id: busyTimeout
+        interval: 8000
+        onTriggered: root.busy = false
     }
 
     Connections {
         target: sddm
         function onLoginFailed() {
+            busyTimeout.stop()
             root.busy = false
             root.failed = true
             passwordInput.text = ""
@@ -174,6 +183,7 @@ Rectangle {
                         echoMode: TextInput.Password
                         passwordCharacter: "■"
                         passwordMaskDelay: 0
+                        opacity: root.busy ? 0 : 1
                         clip: true
                         KeyNavigation.backtab: userInput
                         KeyNavigation.tab: userInput
@@ -182,8 +192,8 @@ Rectangle {
                         Keys.onEscapePressed: text = ""
                         onTextChanged: if (text !== "") root.failed = false
                     }
-                    placeholder: passwordInput.text !== "" ? ""
-                        : root.busy ? "logging in"
+                    placeholder: root.busy ? "logging in"
+                        : passwordInput.text !== "" ? ""
                         : root.failed ? "wrong password"
                         : keyboard.capsLock ? "password (caps lock)"
                         : "password"
