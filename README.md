@@ -77,6 +77,10 @@ Hyprland (needs `base-devel`) and rebuilds after Hyprland updates. If a build
 fails, you get the stock lock screen. `dithershell-dither off` and
 `dithershell-lockfade remove` turn them off.
 
+## Credits
+
+bar design - [oxwm](https://github.com/tonybanters/oxwm)
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
