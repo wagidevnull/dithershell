@@ -1,0 +1,8 @@
+#!/bin/sh
+# Log out by ending Hyprland, so the display manager sees the session finish and shows
+# its login screen again. (loginctl terminate-session also kills SDDM's helper inside
+# the session; SDDM takes that as a crash and leaves a blank screen.)
+if command -v uwsm >/dev/null 2>&1 && uwsm check is-active >/dev/null 2>&1; then
+    exec uwsm stop
+fi
+exec hyprctl dispatch 'hl.dsp.exit()'

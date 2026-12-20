@@ -527,7 +527,7 @@ class Settings(Gtk.ApplicationWindow):
         self.confirm = Gtk.Box(spacing=10, margin_top=12, visible=False)
         for name, cmd in (("lock", ["loginctl", "lock-session"]),
                           ("sleep", ["systemctl", "suspend-then-hibernate"]),
-                          ("log out", ["loginctl", "terminate-session", os.environ.get("XDG_SESSION_ID", "")]),
+                          ("log out", ["dithershell-logout"]),
                           ("restart", ["systemctl", "reboot"]),
                           ("shut down", ["systemctl", "poweroff"])):
             b = Gtk.Button(label=name, halign=Gtk.Align.START, margin_top=4)

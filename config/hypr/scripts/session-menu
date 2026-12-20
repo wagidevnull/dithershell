@@ -33,7 +33,7 @@ sure=$(printf 'cancel\nyes, %s\n' "$choice" | menu "$choice" 2 "Really $choice?"
 case "$choice" in
     lock)       loginctl lock-session ;;
     sleep)      systemctl suspend-then-hibernate ;;
-    "log out")  loginctl terminate-session "$XDG_SESSION_ID" ;;
+    "log out")  dithershell-logout ;;
     restart)    systemctl reboot ;;
     "shut down") systemctl poweroff ;;
 esac
