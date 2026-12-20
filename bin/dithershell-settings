@@ -37,6 +37,12 @@ SCRIPTS = HOME + "/.config/hypr/scripts"
 MONITORS = HOME + "/.config/hypr/monitors.lua"
 BAR_POS = os.path.join(CONF, "bar-position")
 CLOCK12 = os.path.join(CONF, "clock-12h")
+BAR_START = os.path.join(CONF, "bar-start")      # d, distro or off (look.lua reads it)
+BAR_WS = os.path.join(CONF, "bar-workspaces")    # how many workspaces the bar always shows
+START_STYLES = [("dithershell d", "d"), ("distro logo", "distro"), ("off", "off")]
+WS_COUNTS = list(range(1, 11))
+BAR_TITLE = os.path.join(CONF, "bar-title")      # left or center: where the window title sits
+TITLE_POS = [("left", "left"), ("centred", "center")]
 DESKTOP_LINK = os.path.join(CONF, "wallpaper")
 LOCK_LINK = os.path.join(CONF, "lock-wallpaper")
 SOURCE_LINK = os.path.join(CONF, "wallpaper-source")  # the picked image; "wallpaper" is what's shown
@@ -325,6 +331,15 @@ def load_thumb(path):
         return None
 
 
+def read_first(path):
+    """First line of a file, or None."""
+    try:
+        with open(path) as f:
+            return f.readline().strip() or None
+    except OSError:
+        return None
+
+
 def bayer(x, y):
     """8x8 ordered-dither threshold in (0, 1), same pattern as the shaders."""
     x, y = x & 7, y & 7
@@ -499,11 +514,27 @@ class Settings(Gtk.ApplicationWindow):
             row.append(b)
             self.bar_buttons[pos] = b
         page.append(row)
-        self.bar_note = self.label("left and right: no window title, RAM or kernel", "ds-note")
+        self.bar_note = self.label("left and right: no RAM or kernel", "ds-note")
         page.append(self.bar_note)
         self.mark_bar_position()
         self.sub_heading(page, "clock")
         self.switch_row(page, "12-hour clock", "bar and lock screen", os.path.exists(CLOCK12), self.on_clock12)
+        self.sub_heading(page, "window title")
+        self.choice_row(page, "title position", "on side bars it runs sideways", [label for label, _ in TITLE_POS],
+                        1 if read_first(BAR_TITLE) == "center" else 0,
+                        lambda i: self.write_bar_setting(BAR_TITLE, TITLE_POS[i][1]))
+        self.sub_heading(page, "left side")
+        cur = read_first(BAR_START) or "d"
+        self.choice_row(page, "start button", "opens this window", [label for label, _ in START_STYLES],
+                        next((i for i, (_, v) in enumerate(START_STYLES) if v == cur), 0),
+                        lambda i: self.write_bar_setting(BAR_START, START_STYLES[i][1]))
+        try:
+            ws = int(read_first(BAR_WS) or 9)
+        except ValueError:
+            ws = 9
+        self.choice_row(page, "workspaces", "always shown; busy ones past that show too",
+                        [str(n) for n in WS_COUNTS], WS_COUNTS.index(ws) if ws in WS_COUNTS else WS_COUNTS.index(9),
+                        lambda i: self.write_bar_setting(BAR_WS, str(WS_COUNTS[i])))
 
         page = self.page("qt", "qt theme", "style, fonts and icons for Qt apps")
         self.button_row(page, "open qt6ct", lambda *_: launch("qt6ct"))
@@ -601,6 +632,28 @@ class Settings(Gtk.ApplicationWindow):
             note_l.set_wrap(True)
             text.append(note_l)
         return text
+
+    def choice_row(self, parent, title, note, options, selected, cb):
+        row = Gtk.Box(spacing=12)
+        row.add_css_class("ds-row")
+        row.append(self.text_block(title, note))
+        menu = Gtk.DropDown.new_from_strings(options)
+        menu.set_valign(Gtk.Align.CENTER)
+        menu.set_selected(selected)
+        menu.connect("notify::selected", lambda m, _p: None if self.syncing else cb(m.get_selected()))
+        row.append(menu)
+        parent.append(row)
+        return menu
+
+    def write_bar_setting(self, path, value):
+        try:
+            os.makedirs(CONF, exist_ok=True)
+            with open(path, "w") as f:
+                f.write(value + "\n")
+        except OSError:
+            return
+        # look.lua rewrites the bar config and restarts the bar
+        self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
 
     def switch_row(self, parent, title, note, active, cb):
         row = Gtk.Box(spacing=12)

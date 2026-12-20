@@ -127,7 +127,7 @@ hl.workspace_rule({ workspace = "f[1]s[false]", gaps_out = 20 + ring_outer })
 -- Bar: waybar, flat along one edge (tags 1-9, layout, title, status blocks).
 -- The edge is in ~/.config/dithershell/bar-position: top, bottom (default), left
 -- or right (settings window > bar). On the left or right the bar is narrow:
--- no window title, RAM or kernel, and the clock and battery are shortened.
+-- no RAM or kernel, the window title runs sideways, and the clock and battery are shortened.
 ----------------------------------------------------------------------------
 local bar_pos = "bottom"
 do
@@ -147,6 +147,37 @@ if bar_side then
 else
     clock_fmt = clock12 and "{:%a %b %d  %I:%M %p}" or "{:%a %b %d  %H:%M}"
 end
+-- workspaces always on the bar (settings window > bar): ~/.config/dithershell/bar-workspaces,
+-- 1-10, default 9. Busy workspaces past that still show.
+local function read_first(path)
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local v = f:read("l")
+    f:close()
+    return v
+end
+local bar_ws = tonumber(read_first(home .. "/.config/dithershell/bar-workspaces") or "")
+if not bar_ws or bar_ws < 1 or bar_ws > 10 then bar_ws = 9 end
+bar_ws = math.floor(bar_ws)
+
+-- start button left of the workspaces (opens the settings window): ~/.config/dithershell/bar-start
+-- = d (the d of the logo, default), distro (this distro's logo) or off. Drawn in the
+-- theme's text colour by scripts/start-icon, which skips the work if nothing changed.
+local bar_start = read_first(home .. "/.config/dithershell/bar-start")
+if bar_start ~= "distro" and bar_start ~= "off" then bar_start = "d" end
+local start_png = home .. "/.cache/dithershell/start.png"
+if bar_start ~= "off" then
+    os.execute(home .. "/.config/hypr/scripts/start-icon " .. bar_start .. " '" .. c.fg .. "' 22 '" ..
+        start_png .. "' >/dev/null 2>&1")
+end
+local start_module = bar_start ~= "off" and '"image#start", ' or ""
+
+-- window title: ~/.config/dithershell/bar-title = left (default, after the workspaces) or
+-- center (the middle of the bar). On side bars it runs sideways: GTK turns text
+-- anticlockwise, so 90 reads bottom to top on the left bar, 270 top to bottom on the right.
+local title_center = read_first(home .. "/.config/dithershell/bar-title") == "center"
+local title_rotate = ({ left = 90, right = 270 })[bar_pos] or 0
+
 local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
 // ]] .. header .. [[
 
@@ -156,13 +187,21 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
     ]] .. (bar_side and '"width": 44,' or '"height": 30,') .. [[
 
     "spacing": 0,
-    "modules-left": ]] .. (bar_side and '["hyprland/workspaces", "custom/layout"]'
-                                     or '["hyprland/workspaces", "custom/layout", "hyprland/window"]') .. [[,
+    "modules-left": ]] .. '[' .. start_module .. '"hyprland/workspaces", "custom/layout"' ..
+                                (title_center and "" or ', "hyprland/window"') .. ']' .. [[,
+    "modules-center": ]] .. (title_center and '["hyprland/window"]' or '[]') .. [[,
+    "image#start": {
+        "path": "]] .. start_png .. [[",
+        "size": 22,
+        "signal": 10,
+        "tooltip": false,
+        "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
+    },
     "modules-right": ]] .. (bar_side and '["custom/caffeine", "custom/dnd", "tray", "custom/battery", "clock"]'
                                       or '["custom/caffeine", "custom/dnd", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
-        "persistent-workspaces": { "*": 9 },
+        "persistent-workspaces": { "*": ]] .. bar_ws .. [[ },
         "on-scroll-up": "hyprctl dispatch workspace e-1",
         "on-scroll-down": "hyprctl dispatch workspace e+1"
     },
@@ -173,7 +212,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
     },
     "hyprland/window": {
         "format": "{title}",
-        "max-length": 90,
+        "rotate": ]] .. title_rotate .. [[,
+        "max-length": ]] .. (bar_side and 40 or 90) .. [[,
         "separate-outputs": true
     },
     "custom/caffeine": {
@@ -250,6 +290,9 @@ tooltip label { color: @fg@; }
 #workspaces button:hover { background: @dark@; color: @fg@; box-shadow: none; }
 #workspaces button.active:hover { background: @blue@; color: @bg@; }
 
+#image.start { padding: 0 8px; margin-right: 2px; }
+#image.start:hover { background: @dark@; }
+
 #custom-layout { padding: 0 10px 0 8px; }
 #window { padding: 0 6px; }
 window#waybar.empty #window { padding: 0; }
@@ -273,6 +316,8 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 /* left/right bar: blocks stacked, spaced vertically */
 #workspaces button { padding: 3px 0; }
 #custom-layout { padding: 6px 0; }
+#window { padding: 8px 0; }
+#image.start { padding: 8px 0 6px; margin: 0; }
 /* custom blocks are only as wide as their text and sit at the left: make them as
    wide as the bar, and their "align": 0.5 centres the text */
 #custom-layout, #custom-caffeine, #custom-dnd, #custom-battery { min-width: 44px; padding-left: 0; padding-right: 0; }
@@ -292,6 +337,10 @@ if bar_config_changed then
     os.execute("pgrep -u $(id -u) -x waybar >/dev/null && setsid -f " .. home .. "/.config/hypr/scripts/restart-bar >/dev/null 2>&1")
 elseif style_changed then
     os.execute("pkill -u $(id -u) -USR2 -x waybar >/dev/null 2>&1 &")
+end
+-- a running bar re-reads the start button image (a new theme colour) on signal 10
+if not bar_config_changed and bar_start ~= "off" then
+    os.execute("pkill -u $(id -u) -RTMIN+10 -x waybar >/dev/null 2>&1 &")
 end
 
 ----------------------------------------------------------------------------

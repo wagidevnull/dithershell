@@ -29,7 +29,8 @@ recolors your wallpaper to match the theme. Log in to Hyprland afterwards, or ru
 ## Getting around
 
 - Top-right corner: quick settings. Bottom-right corner: system menu.
-- `dithershell-settings` (or `/settings` in the launcher) opens the settings
+- `dithershell-settings`, `/settings` in the launcher, or the button left of the
+  workspaces opens the settings
   window: theme, wallpaper, bar, Wi-Fi, Bluetooth, audio, displays, lock screen
   and the rest.
 - `/theme` and `/wallpaper` in the launcher to open those pickers.

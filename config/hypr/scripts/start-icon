@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""The bar's start button image, drawn like the dithershell logo: a glyph in square
+cells, solid at the top and breaking into an 8x8 Bayer dither towards the bottom.
+
+    start-icon STYLE COLOUR HEIGHT OUT.png
+
+STYLE: d (the d of the dithershell logo) or distro (this distro's logo, from the
+Terminess Nerd Font; Arch-based distros without their own logo get Arch's).
+Does nothing if OUT.png was already drawn with the same arguments."""
+import os
+import sys
+import cairo
+
+FONT = "Terminess Nerd Font"
+CELL = 2
+# os-release ID -> Nerd Font logo
+LOGOS = {"arch": 0xf303, "archarm": 0xf303, "endeavouros": 0xf322, "manjaro": 0xf312,
+         "manjaro-arm": 0xf312, "garuda": 0xf337, "artix": 0xf31f}
+ARCH, TUX = 0xf303, 0xf31a
+
+
+def os_release():
+    info = {}
+    try:
+        with open("/etc/os-release") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                info[k] = v.strip('"')
+    except OSError:
+        pass
+    return info
+
+
+def distro_glyph():
+    info = os_release()
+    if info.get("ID") in LOGOS:
+        return chr(LOGOS[info["ID"]])
+    if "arch" in info.get("ID_LIKE", "").split():
+        return chr(ARCH)
+    return chr(TUX)
+
+
+def bayer(x, y):
+    x, y = x & 7, y & 7
+    a = x ^ y
+    v = ((a & 1) << 5) | ((x & 1) << 4) | ((a & 2) << 2) | ((x & 2) << 1) | ((a & 4) >> 1) | ((x & 4) >> 2)
+    return (v + 0.5) / 64.0
+
+
+def draw(text, colour, height, out):
+    # rasterise the glyph 8x bigger, so each cell's centre sample is accurate
+    up = 8
+    probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1))
+    probe.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    probe.set_font_size(100)
+    ext = probe.text_extents(text)
+    size = 100 * height * up / ext.height          # font size that makes the ink `height` tall
+    k = size / 100
+    w, h = int(ext.width * k) + 2, int(ext.height * k) + 2
+    surf = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+    cr = cairo.Context(surf)
+    cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(size)
+    cr.move_to(1 - ext.x_bearing * k, 1 - ext.y_bearing * k)
+    cr.show_text(text)
+    surf.flush()
+    data, stride = surf.get_data(), surf.get_stride()
+
+    rows, cols = height // CELL, -(-(w // up) // CELL)
+    r, g, b = (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    img = cairo.ImageSurface(cairo.FORMAT_ARGB32, cols * CELL, rows * CELL)
+    ic = cairo.Context(img)
+    ic.set_source_rgb(r, g, b)
+    step = CELL * up
+    for cy in range(rows):
+        # small, so a gentler fade than the logo's: solid for the top 40 %, down to ~45 %
+        t = cy / rows
+        density = 1.0 if t < 0.4 else 1.0 - 0.55 * (t - 0.4) / 0.6
+        for cx in range(cols):
+            # a cell is on when at least 40 % of it is covered (thin strokes survive)
+            total = n = 0
+            for yy in range(cy * step, min((cy + 1) * step, h)):
+                row = yy * stride
+                for xx in range(cx * step, min((cx + 1) * step, w)):
+                    total += data[row + xx]
+                    n += 1
+            if n and total / (n * 255) >= 0.4 and bayer(cx, cy) < density:
+                ic.rectangle(cx * CELL, cy * CELL, CELL, CELL)
+    ic.fill()
+    tmp = out + ".tmp"
+    img.write_to_png(tmp)
+    os.replace(tmp, out)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 5 or sys.argv[1] not in ("d", "distro"):
+        sys.exit(__doc__)
+    style, colour, height, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+    text = "d" if style == "d" else distro_glyph()
+    stamp = out + ".args"
+    key = f"{style} {colour} {height} {ord(text):x}\n"
+    try:
+        if open(stamp).read() == key and os.path.exists(out):
+            sys.exit(0)
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    draw(text, colour, height, out)
+    with open(stamp, "w") as f:
+        f.write(key)
