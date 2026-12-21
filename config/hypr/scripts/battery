@@ -3,8 +3,8 @@
 # Bar text: "+ Bat: 62%" charging, "- Bat: 62%" discharging, "✓ Bat: 100%" full.
 # Tooltip: an ASCII battery. Charging: ">" pulses flow into the empty part.
 # Discharging: a gap drains out of the charge. Other states: still picture.
-# Animates at 4 fps only while charging/discharging, else one line every 5 s.
-# Plugging the charger in opens scripts/battery-popup (the tooltip on its own for a
+# Animates at 4 fps only while charging/discharging, else one line every 2 s.
+# Plugging the charger in (even when the battery is already full) opens scripts/battery-popup (the tooltip on its own for a
 # few seconds), unless DS_BATTERY_POPUP is set (the popup runs this script too).
 # --short: bar text is just the sign and percent ("+62%"), for a bar on the left or right.
 bat=${BATTERY:-$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1)}  # BATTERY=dir to test
@@ -15,6 +15,15 @@ short=; [ "$1" = --short ] && short=1
 
 get() { # get <file>: first line of a sysfs file, or empty
     v=; [ -r "$bat/$1" ] && read -r v < "$bat/$1"; printf '%s' "$v"
+}
+
+plugged() { # is a charger (mains or USB-C power) connected? 1 or 0
+    for ps in "${POWER_SUPPLY:-/sys/class/power_supply}"/*; do   # POWER_SUPPLY=dir to test
+        case "$(cat "$ps/type" 2>/dev/null)" in
+            Mains|USB) [ "$(cat "$ps/online" 2>/dev/null)" = 1 ] && { echo 1; return; } ;;
+        esac
+    done
+    echo 0
 }
 
 hm() { # hm <hours * 60>: H:MM
@@ -55,14 +64,18 @@ frame() { # frame <k>: the battery's middle line for animation step k
 }
 
 edge=$(printf '%*s' $W '' | tr ' ' '-')
-k=0 n=0 last=
+k=0 n=0 last= last_ac=
 while :; do
     if [ $((n % 4)) -eq 0 ]; then  # re-read the battery once a second
         poll
-        if [ "$status" = Charging ] && [ -n "$last" ] && [ "$last" != Charging ] && [ -z "$DS_BATTERY_POPUP" ]; then
+        # the charger was just plugged in: the battery starting to charge, or (when it's
+        # already full, so its status never says Charging) a charger coming online
+        ac=$(plugged)
+        if [ -z "$DS_BATTERY_POPUP" ] && [ -n "$last" ] &&
+            { { [ "$status" = Charging ] && [ "$last" != Charging ]; } || { [ "$ac" = 1 ] && [ "$last_ac" = 0 ]; }; }; then
             pgrep -u $(id -u) -f scripts/battery-popup >/dev/null || setsid -f "${0%/*}/battery-popup" >/dev/null 2>&1
         fi
-        last=$status
+        last=$status last_ac=$ac
     fi
     n=$((n + 1))
     case "$status" in
@@ -83,6 +96,6 @@ while :; do
 
     case "$status" in
         Charging|Discharging) k=$((k + 1)); sleep 0.25 ;;
-        *) n=0; sleep 5 ;;
+        *) n=0; sleep 2 ;;   # still picture: re-read every 2 s, so plugging in shows quickly
     esac
 done

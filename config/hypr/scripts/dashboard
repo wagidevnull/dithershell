@@ -1,0 +1,806 @@
+#!/usr/bin/env python3
+"""Dashboard: a panel that drops down from the top centre of the screen (the hot
+corners script opens it when the pointer rests at the top edge's middle).
+
+Now playing (shown while a player has something): album art dithered in the theme's
+two colours, title, artist, a dithered progress bar, previous / play-pause / next.
+Through playerctl (MPRIS), so it works with Spotify, browsers, mpv and the rest.
+Below it: this month's calendar (arrows or scrolling change month), CPU, memory, disk,
+battery and uptime, and the weather.
+
+Weather comes from open-meteo.com (free, no account), asked with the rough location
+from scripts/location (one decimal, about 10 km), at most every 30 minutes. Switched
+off by ~/.config/dithershell/off-weather; ~/.config/dithershell/weather-units holds
+c or f (default: f for US English, else c).
+
+Closes once the pointer has been away from it for LEAVE ms. One at a time.
+
+    dashboard
+    dashboard weather [--now]   print the weather answer (cached unless --now)
+"""
+import calendar
+import datetime as dt
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("GtkLayerShell", "0.1")
+import cairo  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", HOME + "/.cache"), "dithershell")
+ART_CACHE = os.path.join(CACHE, "art")
+WEATHER_CACHE = os.path.join(CACHE, "weather.json")
+SCRIPTS = HOME + "/.config/hypr/scripts"
+LOCK = os.environ.get("DS_DASHBOARD_LOCK",
+                      os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-dashboard.lock"))
+W = 720           # panel width (inside the border)
+ART = 96          # album art size, px
+CELL = 2          # px per dither cell
+GAP = 8           # px between the panel and the bar or screen edge
+LEAVE = int(os.environ.get("DS_DASHBOARD_LEAVE", 400))   # ms the pointer may be away before it closes
+FIRST = int(os.environ.get("DS_DASHBOARD_FIRST", 1500))  # ms to reach the panel after it opens
+POLL = 100        # ms between pointer checks
+MARGIN = 30       # px around the panel that still counts as "at the panel"
+WEATHER_AGE = 1800  # s a weather answer stays good
+FONT = "Terminess Nerd Font"
+SEP = "\x1f"
+FIELDS = ["status", "title", "artist", "album", "mpris:artUrl", "position", "mpris:length", "playerName"]
+
+# WMO weather codes (open-meteo): (day glyph, night glyph, words)
+SUN, MOON, PARTLY, PARTLY_NIGHT = "󰖙", "󰖔", "󰖕", "󰼱"
+CLOUD, FOG, RAIN, SNOW, STORM = "󰖐", "󰖑", "󰖗", "󰖘", "󰖓"
+WMO = {0: (SUN, MOON, "clear"), 1: (PARTLY, PARTLY_NIGHT, "mostly clear"),
+       2: (PARTLY, PARTLY_NIGHT, "partly cloudy"), 3: (CLOUD, CLOUD, "cloudy"),
+       45: (FOG, FOG, "fog"), 48: (FOG, FOG, "freezing fog"),
+       51: (RAIN, RAIN, "light drizzle"), 53: (RAIN, RAIN, "drizzle"), 55: (RAIN, RAIN, "heavy drizzle"),
+       56: (RAIN, RAIN, "freezing drizzle"), 57: (RAIN, RAIN, "freezing drizzle"),
+       61: (RAIN, RAIN, "light rain"), 63: (RAIN, RAIN, "rain"), 65: (RAIN, RAIN, "heavy rain"),
+       66: (RAIN, RAIN, "freezing rain"), 67: (RAIN, RAIN, "freezing rain"),
+       71: (SNOW, SNOW, "light snow"), 73: (SNOW, SNOW, "snow"), 75: (SNOW, SNOW, "heavy snow"),
+       77: (SNOW, SNOW, "snow grains"), 80: (RAIN, RAIN, "showers"), 81: (RAIN, RAIN, "showers"),
+       82: (RAIN, RAIN, "heavy showers"), 85: (SNOW, SNOW, "snow showers"), 86: (SNOW, SNOW, "snow showers"),
+       95: (STORM, STORM, "thunderstorm"), 96: (STORM, STORM, "thunderstorm"), 99: (STORM, STORM, "thunderstorm")}
+
+
+def theme():
+    out = subprocess.run(
+        ["lua", "-e", 'local c = dofile(os.getenv("T")).colors print(c.bg) print(c.fg)'],
+        capture_output=True, text=True, env={**os.environ, "T": CONF + "/theme.lua"}).stdout.split()
+    return out[:2] if len(out) >= 2 else ["#1b2230", "#d8ceb3"]
+
+
+def rgb(hexstr):
+    return tuple(int(hexstr[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def bar_position():
+    try:
+        v = open(CONF + "/bar-position").read().strip()
+    except OSError:
+        v = ""
+    return v if v in ("top", "left", "right") else "bottom"
+
+
+def bayer(x, y):
+    x, y = x & 7, y & 7
+    a = x ^ y
+    v = ((a & 1) << 5) | ((x & 1) << 4) | ((a & 2) << 2) | ((x & 2) << 1) | ((a & 4) >> 1) | ((x & 4) >> 2)
+    return (v + 0.5) / 64.0
+
+
+def player():
+    """dict of FIELDS for the current player, or None when nothing is playing."""
+    fmt = SEP.join("{{%s}}" % f for f in FIELDS)
+    try:
+        out = subprocess.run(["playerctl", "metadata", "--format", fmt], capture_output=True,
+                             text=True, timeout=2).stdout
+    except subprocess.SubprocessError:
+        return None
+    parts = out.rstrip("\n").split(SEP)
+    if len(parts) != len(FIELDS) or not parts[0]:
+        return None
+    info = dict(zip(FIELDS, parts))
+    # browsers without the page's song info report the tab title, which for Spotify
+    # and others is "song • artists": split it back up
+    if not info["artist"] and " • " in info["title"]:
+        info["title"], info["artist"] = info["title"].split(" • ", 1)
+    return info
+
+
+def clock(us):
+    try:
+        s = int(us) // 1_000_000
+    except ValueError:
+        return "-:--"
+    return "%d:%02d" % (s // 60, s % 60)
+
+
+def cursor():
+    try:
+        out = subprocess.run(["hyprctl", "cursorpos", "-j"], capture_output=True, text=True, timeout=1).stdout
+        import json
+        p = json.loads(out)
+        return p["x"], p["y"]
+    except Exception:
+        return None
+
+
+def art_file(url):
+    """Local path of the album art, downloading it (in the caller's thread) if needed."""
+    if url.startswith("file://"):
+        return urllib.request.url2pathname(url[7:])
+    if url.startswith(("http://", "https://")):
+        os.makedirs(ART_CACHE, exist_ok=True)
+        path = os.path.join(ART_CACHE, hashlib.sha1(url.encode()).hexdigest())
+        if not os.path.exists(path):
+            try:
+                with urllib.request.urlopen(url, timeout=5) as r, open(path + ".tmp", "wb") as f:
+                    f.write(r.read())
+                os.replace(path + ".tmp", path)
+            except OSError:
+                return None
+        return path
+    return None
+
+
+def lookup_cover(artist, title):
+    """Cover art URL for a song whose player sends none, from Apple's iTunes search
+    (free, no account; sends the song's title and artist). Remembered per song, misses
+    too, so each song is looked up once."""
+    import json
+    key = hashlib.sha1(f"{artist}\n{title}".encode()).hexdigest()
+    memo = os.path.join(ART_CACHE, "lookup-" + key)
+    try:
+        return open(memo).read().strip() or None
+    except OSError:
+        pass
+    found = ""
+    # the full title first, then without " - Remix" / "(feat. ...)" style tails
+    short = title.split(" - ")[0].split(" (")[0].strip()
+    for name in dict.fromkeys([title, short]):
+        query = urllib.parse.urlencode({"term": f"{artist.split(',')[0]} {name}".strip(),
+                                        "media": "music", "entity": "song", "limit": 1})
+        try:
+            req = urllib.request.Request("https://itunes.apple.com/search?" + query,
+                                         headers={"User-Agent": "dithershell"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                results = json.load(r).get("results", [])
+        except (OSError, ValueError):
+            return None      # offline: try again next time
+        if results and results[0].get("artworkUrl100"):
+            found = results[0]["artworkUrl100"].replace("100x100", "300x300")
+            break
+    os.makedirs(ART_CACHE, exist_ok=True)
+    with open(memo, "w") as f:
+        f.write(found + "\n")
+    return found or None
+
+
+def dither_art(path, cells):
+    """cells x cells booleans: the image's light parts, Bayer-dithered, contrast stretched."""
+    try:
+        pb = GdkPixbuf.Pixbuf.new_from_file(path)
+    except GLib.Error:
+        return None
+    # the centre square, so wide or tall images aren't squashed
+    side = min(pb.get_width(), pb.get_height())
+    pb = pb.new_subpixbuf((pb.get_width() - side) // 2, (pb.get_height() - side) // 2, side, side)
+    pb = pb.scale_simple(cells, cells, GdkPixbuf.InterpType.BILINEAR)
+    n, stride, data = pb.get_n_channels(), pb.get_rowstride(), pb.get_pixels()
+    lum = [[0.0] * cells for _ in range(cells)]
+    for y in range(cells):
+        for x in range(cells):
+            i = y * stride + x * n
+            lum[y][x] = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255
+    flat = sorted(v for row in lum for v in row)
+    lo, hi = flat[len(flat) // 50], flat[-len(flat) // 50 - 1]
+    span = max(hi - lo, 0.05)
+    return [[(lum[y][x] - lo) / span > bayer(x, y) for x in range(cells)] for y in range(cells)]
+
+
+
+# -- calendar -----------------------------------------------------------------
+def first_weekday():
+    """The locale's first day of the week, as calendar's 0 = Monday ... 6 = Sunday."""
+    try:
+        out = subprocess.run(["locale", "-k", "LC_TIME"], capture_output=True, text=True, timeout=2).stdout
+        vals = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        base = dt.datetime.strptime(vals["week-1stday"].strip('"'), "%Y%m%d").weekday()
+        return (base + int(vals["first_weekday"]) - 1) % 7
+    except (subprocess.SubprocessError, KeyError, ValueError):
+        return 0
+
+
+# -- stats ------------------------------------------------------------------
+def cpu_times():
+    try:
+        with open("/proc/stat") as f:
+            vals = [int(v) for v in f.readline().split()[1:]]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+        return sum(vals), idle
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def memory():
+    """(used GiB, total GiB)"""
+    try:
+        info = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                info[k] = int(v.split()[0])
+        total, avail = info["MemTotal"], info["MemAvailable"]
+        return (total - avail) / 1048576, total / 1048576
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def disk(path="/"):
+    try:
+        s = os.statvfs(path)
+        total = s.f_blocks * s.f_frsize
+        free = s.f_bavail * s.f_frsize
+        return (total - free) / 1024 ** 3, total / 1024 ** 3
+    except OSError:
+        return None
+
+
+def battery():
+    """(percent, status) or None"""
+    base = "/sys/class/power_supply"
+    try:
+        for name in sorted(os.listdir(base)):
+            if name.startswith("BAT"):
+                cap = open(os.path.join(base, name, "capacity")).read().strip()
+                status = open(os.path.join(base, name, "status")).read().strip()
+                return int(cap), status
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def cpu_temp():
+    """CPU package temperature in °C, or None."""
+    base = "/sys/class/hwmon"
+    try:
+        for hw in sorted(os.listdir(base)):
+            name = open(os.path.join(base, hw, "name")).read().strip()
+            if name in ("coretemp", "k10temp", "zenpower", "cpu_thermal"):
+                return int(open(os.path.join(base, hw, "temp1_input")).read()) / 1000
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def uptime():
+    try:
+        s = int(float(open("/proc/uptime").read().split()[0]))
+    except (OSError, ValueError):
+        return ""
+    d, s = divmod(s, 86400)
+    h, s = divmod(s, 3600)
+    m = s // 60
+    return ("%dd %dh" % (d, h)) if d else ("%dh %dm" % (h, m)) if h else ("%dm" % m)
+
+
+# -- weather ------------------------------------------------------------------
+def weather_units():
+    try:
+        v = open(CONF + "/weather-units").read().strip().lower()
+        if v in ("c", "f"):
+            return v
+    except OSError:
+        pass
+    lang = os.environ.get("LC_MEASUREMENT") or os.environ.get("LC_ALL") or os.environ.get("LANG", "")
+    return "f" if lang.startswith(("en_US", "en_LR", "my_MM")) else "c"
+
+
+def weather_on():
+    return not os.path.exists(CONF + "/off-weather")
+
+
+def fetch_weather(force=False):
+    """open-meteo's answer (dict), from the cache when it's fresh. None when it can't."""
+    units = weather_units()
+    try:
+        cached = json.load(open(WEATHER_CACHE))
+        if (not force and cached.get("_units") == units
+                and time.time() - cached.get("_time", 0) < WEATHER_AGE):
+            return cached
+    except (OSError, ValueError):
+        cached = None
+    try:
+        lat, lon = subprocess.run([SCRIPTS + "/location"], capture_output=True, text=True,
+                                  timeout=30).stdout.split()[:2]
+    except (subprocess.SubprocessError, ValueError):
+        return cached
+    query = {"latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 4,
+             "current": "temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m",
+             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+             "temperature_unit": "fahrenheit" if units == "f" else "celsius",
+             "wind_speed_unit": "mph" if units == "f" else "kmh"}
+    url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(query)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "dithershell"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.load(r)
+    except (OSError, ValueError):
+        return cached          # offline: the last answer, however old
+    data["_time"] = time.time()
+    data["_units"] = units
+    os.makedirs(CACHE, exist_ok=True)
+    with open(WEATHER_CACHE + ".tmp", "w") as f:
+        json.dump(data, f)
+    os.replace(WEATHER_CACHE + ".tmp", WEATHER_CACHE)
+    return data
+
+
+def wmo(code, day=True):
+    glyph_day, glyph_night, words = WMO.get(code, (CLOUD, CLOUD, ""))
+    return (glyph_day if day else glyph_night), words
+
+
+# -- the panel ------------------------------------------------------------------
+class Panel(Gtk.Window):
+    def __init__(self):
+        super().__init__()
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "dithershell-dashboard")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.TOP, True)
+        # below the bar when it's on top (layer margins don't count the bar's space here)
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.TOP, 30 + GAP if bar_position() == "top" else GAP)
+        GtkLayerShell.set_exclusive_zone(self, -1)
+
+        bg, fg = theme()
+        self.bg, self.fg = rgb(bg), rgb(fg)
+        css = Gtk.CssProvider()
+        css.load_from_data((
+            "window { background: %(bg)s; border: 2px solid %(fg)s; }"
+            "label { color: %(fg)s; font-family: Terminus, monospace; font-size: 14px; }"
+            ".title { font-weight: bold; font-size: 16px; }"
+            ".dim { opacity: 0.6; }"
+            ".rule { background: %(fg)s; min-height: 2px; min-width: 2px; }"
+            ".day { min-width: 28px; min-height: 20px; }"
+            ".today { background: %(fg)s; color: %(bg)s; font-weight: bold; }"
+            ".other { opacity: 0.3; }"
+            ".big { font-family: '%(font)s'; font-size: 44px; min-width: 62px; }"
+            ".temp { font-size: 26px; font-weight: bold; }"
+            ".glyph { font-family: '%(font)s'; font-size: 16px; min-width: 24px; }"
+            "button { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; border-radius: 0;"
+            "  box-shadow: none; text-shadow: none; padding: 0 10px; min-height: 26px;"
+            "  font-family: '%(font)s'; font-size: 16px; }"
+            "button:hover { background: %(fg)s; color: %(bg)s; }"
+            "button.flat { border-color: transparent; padding: 0 4px; min-height: 20px; }"
+            "button.flat:hover { border-color: %(fg)s; }"
+            % dict(bg=bg, fg=fg, font=FONT)).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer.set_size_request(W, -1)
+        self.add(outer)
+
+        # now playing
+        self.media = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        outer.pack_start(self.media, False, False, 0)
+        box = Gtk.Box(spacing=14, margin=12)
+        self.media.pack_start(box, False, False, 0)
+        self.art = Gtk.DrawingArea()
+        self.art.set_size_request(ART, ART)
+        self.art.connect("draw", self.draw_art)
+        box.pack_start(self.art, False, False, 0)
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.pack_start(right, True, True, 0)
+        self.title = self.text(right, "title")
+        self.artist = self.text(right)
+        self.album = self.text(right, "dim")
+        self.progress = Gtk.DrawingArea()
+        self.progress.set_size_request(-1, 10)
+        self.progress.connect("draw", self.draw_progress)
+        right.pack_start(self.progress, False, False, 4)
+        row = Gtk.Box(spacing=6)
+        right.pack_start(row, False, False, 0)
+        self.times = Gtk.Label(xalign=0)
+        self.times.get_style_context().add_class("dim")
+        row.pack_start(self.times, True, True, 0)
+        self.play = None
+        for icon, cmd in (("󰒮", "previous"), ("󰐊", "play-pause"), ("󰒭", "next")):
+            b = Gtk.Button(label=icon)
+            b.connect("clicked", lambda _b, c=cmd: self.control(c))
+            row.pack_start(b, False, False, 0)
+            if cmd == "play-pause":
+                self.play = b
+        self.media.pack_start(self.rule(), False, False, 0)
+
+        # calendar | stats | weather
+        cols = Gtk.Box(spacing=0)
+        outer.pack_start(cols, False, False, 0)
+        self.cal_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=12)
+        cols.pack_start(self.cal_box, False, False, 0)
+        cols.pack_start(self.rule(vertical=True), False, False, 0)
+        self.stats_box = Gtk.Grid(column_spacing=10, row_spacing=6, margin=12)
+        cols.pack_start(self.stats_box, True, True, 0)
+        self.weather_rule = self.rule(vertical=True)
+        cols.pack_start(self.weather_rule, False, False, 0)
+        self.weather_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=12)
+        self.weather_box.set_size_request(190, -1)
+        cols.pack_start(self.weather_box, False, False, 0)
+
+        self.firstday = first_weekday()
+        today = dt.date.today()
+        self.month = (today.year, today.month)
+        self.build_calendar()
+        self.cpu_last = cpu_times()
+        self.cpu_pct = 0.0
+        self.stat_rows = {}
+        self.build_stats()
+        self.weather = None
+        self.build_weather()
+        if weather_on():
+            threading.Thread(target=self.load_weather, daemon=True).start()
+
+        self.info = None
+        self.art_url = None
+        self.art_cells = None
+        self.add_events(Gdk.EventMask.SCROLL_MASK)
+        self.connect("scroll-event", self.on_scroll)
+        self.show_all()
+        self.refresh()
+        GLib.timeout_add(500, self.refresh)
+        GLib.timeout_add(1000, self.refresh_stats)
+        self.away = -FIRST
+        GLib.timeout_add(POLL, self.watch_pointer)
+
+    # -- pieces ---------------------------------------------------------------
+    def rule(self, vertical=False):
+        r = Gtk.Box()
+        r.get_style_context().add_class("rule")
+        if vertical:
+            r.set_size_request(2, -1)
+        else:
+            r.set_size_request(-1, 2)
+        return r
+
+    def text(self, parent, cls=None):
+        label = Gtk.Label(xalign=0, ellipsize=3, max_width_chars=1)  # 3 = END
+        label.set_hexpand(True)
+        if cls:
+            label.get_style_context().add_class(cls)
+        parent.pack_start(label, False, False, 0)
+        return label
+
+    def label(self, text, *classes, xalign=0.0):
+        lab = Gtk.Label(label=text, xalign=xalign)
+        for c in classes:
+            lab.get_style_context().add_class(c)
+        return lab
+
+    def clear(self, box):
+        for child in box.get_children():
+            box.remove(child)
+
+    # -- calendar -------------------------------------------------------------
+    def build_calendar(self):
+        self.clear(self.cal_box)
+        year, month = self.month
+        head = Gtk.Box(spacing=4)
+        prev = Gtk.Button(label="󰅁")
+        prev.get_style_context().add_class("flat")
+        prev.connect("clicked", lambda *_: self.shift_month(-1))
+        nxt = Gtk.Button(label="󰅂")
+        nxt.get_style_context().add_class("flat")
+        nxt.connect("clicked", lambda *_: self.shift_month(1))
+        name = Gtk.Button(label=dt.date(year, month, 1).strftime("%B %Y").lower())
+        name.get_style_context().add_class("flat")
+        name.connect("clicked", lambda *_: self.shift_month(0))   # back to this month
+        head.pack_start(prev, False, False, 0)
+        head.pack_start(name, True, True, 0)
+        head.pack_start(nxt, False, False, 0)
+        self.cal_box.pack_start(head, False, False, 0)
+        grid = Gtk.Grid(column_spacing=2, row_spacing=2)
+        self.cal_box.pack_start(grid, False, False, 0)
+        cal = calendar.Calendar(self.firstday)
+        for i, wd in enumerate(cal.iterweekdays()):
+            grid.attach(self.label(calendar.day_abbr[wd][:2].lower(), "day", "dim", xalign=0.5), i, 0, 1, 1)
+        today = dt.date.today()
+        weeks = cal.monthdatescalendar(year, month)
+        while len(weeks) < 6:   # always six rows, so the panel doesn't jump between months
+            weeks.append([d + dt.timedelta(days=7) for d in weeks[-1]])
+        for r, week in enumerate(weeks, 1):
+            for c, d in enumerate(week):
+                classes = ["day"]
+                if d == today:
+                    classes.append("today")
+                elif d.month != month:
+                    classes.append("other")
+                grid.attach(self.label(str(d.day), *classes, xalign=0.5), c, r, 1, 1)
+        self.cal_box.show_all()
+
+    def shift_month(self, step):
+        if step == 0:
+            today = dt.date.today()
+            self.month = (today.year, today.month)
+        else:
+            y, m = self.month
+            m += step
+            y, m = y + (m - 1) // 12, (m - 1) % 12 + 1
+            self.month = (y, m)
+        self.build_calendar()
+
+    def on_scroll(self, _w, ev):
+        # scrolling over the calendar changes month
+        alloc = self.cal_box.get_allocation()
+        x, y = ev.x, ev.y
+        if not (alloc.x <= x < alloc.x + alloc.width and alloc.y <= y < alloc.y + alloc.height):
+            return False
+        if ev.direction == Gdk.ScrollDirection.UP:
+            self.shift_month(-1)
+        elif ev.direction == Gdk.ScrollDirection.DOWN:
+            self.shift_month(1)
+        elif ev.direction == Gdk.ScrollDirection.SMOOTH:
+            ok, _dx, dy = ev.get_scroll_deltas()
+            if ok and dy:
+                self.shift_month(1 if dy > 0 else -1)
+        return True
+
+    # -- stats ----------------------------------------------------------------
+    def build_stats(self):
+        rows = [("cpu", True), ("memory", True), ("disk", True)]
+        if battery():
+            rows.append(("battery", True))
+        if cpu_temp() is not None:
+            rows.append(("temp", True))
+        rows.append(("up", False))
+        for r, (name, with_bar) in enumerate(rows):
+            self.stats_box.attach(self.label(name, "dim"), 0, r, 1, 1)
+            bar = None
+            if with_bar:
+                bar = Gtk.DrawingArea()
+                bar.set_size_request(110, 10)
+                bar.set_valign(Gtk.Align.CENTER)
+                bar.set_hexpand(True)
+                bar.level = 0.0
+                bar.connect("draw", self.draw_level)
+                self.stats_box.attach(bar, 1, r, 1, 1)
+            value = self.label("", xalign=1.0)
+            self.stats_box.attach(value, 2 if with_bar else 1, r, 1 if with_bar else 2, 1)
+            self.stat_rows[name] = (bar, value)
+        self.refresh_stats()
+
+    def set_stat(self, name, level, text):
+        if name not in self.stat_rows:
+            return
+        bar, value = self.stat_rows[name]
+        value.set_text(text)
+        if bar is not None:
+            bar.level = max(0.0, min(1.0, level))
+            bar.queue_draw()
+
+    def refresh_stats(self):
+        now = cpu_times()
+        if now and self.cpu_last:
+            total, idle = now[0] - self.cpu_last[0], now[1] - self.cpu_last[1]
+            if total > 0:
+                self.cpu_pct = 100 * (1 - idle / total)
+        self.cpu_last = now
+        self.set_stat("cpu", self.cpu_pct / 100, "%d%%" % round(self.cpu_pct))
+        mem = memory()
+        if mem:
+            self.set_stat("memory", mem[0] / mem[1], "%.1f/%.0fG" % mem)
+        d = disk()
+        if d:
+            self.set_stat("disk", d[0] / d[1], "%.0f/%.0fG" % d)
+        b = battery()
+        if b:
+            mark = {"Charging": "+", "Discharging": "-", "Full": "✓"}.get(b[1], "")
+            self.set_stat("battery", b[0] / 100, "%s%d%%" % (mark, b[0]))
+        t = cpu_temp()
+        if t is not None:
+            self.set_stat("temp", (t - 30) / 70, "%d°C" % round(t))
+        self.set_stat("up", 0, uptime())
+        return True
+
+    def draw_level(self, area, cr):
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        cols, rows = w // CELL, h // CELL
+        filled = round(cols * area.level)
+        cr.set_source_rgb(*self.fg)
+        for cy in range(rows):
+            for cx in range(cols):
+                if cx < filled or bayer(cx, cy) < 0.12:
+                    cr.rectangle(cx * CELL, cy * CELL, CELL, CELL)
+        cr.fill()
+        return True
+
+    # -- weather --------------------------------------------------------------
+    def load_weather(self):
+        data = fetch_weather()
+        GLib.idle_add(self.set_weather, data)
+
+    def set_weather(self, data):
+        self.weather = data
+        self.build_weather()
+        return False
+
+    def build_weather(self):
+        self.clear(self.weather_box)
+        on = weather_on()
+        self.weather_box.set_visible(on)
+        self.weather_rule.set_visible(on)
+        if not on:
+            return
+        data = self.weather
+        if not data or "current" not in data:
+            self.weather_box.pack_start(self.label("weather", "dim"), False, False, 0)
+            self.weather_box.pack_start(self.label("loading" if data is None else "no answer", "dim"),
+                                        False, False, 0)
+            self.weather_box.show_all()
+            return
+        unit = "°" + ("F" if data.get("_units") == "f" else "C")
+        cur = data["current"]
+        glyph, words = wmo(cur.get("weather_code"), cur.get("is_day", 1) == 1)
+        top = Gtk.Box(spacing=10)
+        top.pack_start(self.label(glyph, "big", xalign=0.0), False, False, 0)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        col.set_valign(Gtk.Align.CENTER)
+        col.pack_start(self.label("%d%s" % (round(cur.get("temperature_2m", 0)), unit), "temp"), False, False, 0)
+        col.pack_start(self.label("feels %d°" % round(cur.get("apparent_temperature", 0)), "dim"),
+                       False, False, 0)
+        top.pack_start(col, False, False, 0)
+        self.weather_box.pack_start(top, False, False, 0)
+        self.weather_box.pack_start(self.label(words), False, False, 0)
+        daily = data.get("daily", {})
+        days = daily.get("time", [])
+        if days:
+            hi, lo = daily["temperature_2m_max"][0], daily["temperature_2m_min"][0]
+            rain = (daily.get("precipitation_probability_max") or [None])[0]
+            line = "%d° / %d°" % (round(hi), round(lo))
+            if rain:
+                line += "  %d%% rain" % rain
+            self.weather_box.pack_start(self.label(line, "dim"), False, False, 2)
+            grid = Gtk.Grid(column_spacing=8, row_spacing=0, margin_top=6)
+            for i in range(1, min(4, len(days))):
+                name = dt.date.fromisoformat(days[i]).strftime("%a").lower()
+                g, _ = wmo(daily["weather_code"][i])
+                grid.attach(self.label(name, "dim"), 0, i, 1, 1)
+                grid.attach(self.label(g, "glyph", xalign=0.5), 1, i, 1, 1)
+                grid.attach(self.label("%d° / %d°" % (round(daily["temperature_2m_max"][i]),
+                                                     round(daily["temperature_2m_min"][i]))), 2, i, 1, 1)
+            self.weather_box.pack_start(grid, False, False, 0)
+        self.weather_box.show_all()
+
+    # -- now playing ------------------------------------------------------------
+    def control(self, cmd):
+        subprocess.run(["playerctl", cmd], capture_output=True)
+        GLib.timeout_add(150, lambda: self.refresh() and False)
+
+    def refresh(self):
+        self.info = info = player()
+        self.media.set_visible(bool(info))
+        if info:
+            self.title.set_text(info["title"] or "unknown")
+            self.artist.set_text(info["artist"])
+            self.album.set_text(info["album"] or info["playerName"])
+            self.times.set_text("%s / %s" % (clock(info["position"]), clock(info["mpris:length"])))
+            self.play.set_label("󰏤" if info["status"] == "Playing" else "󰐊")
+        url = info["mpris:artUrl"] if info else ""
+        # (only with an artist: without one the "title" is often just a page title)
+        if info and not url and info["title"] and info["artist"]:
+            url = "lookup:" + info["artist"] + "\n" + info["title"]   # no art sent: look it up
+        if url != self.art_url:
+            self.art_url = url
+            self.art_cells = None
+            if url:
+                threading.Thread(target=self.load_art, args=(url,), daemon=True).start()
+            self.art.queue_draw()
+        self.progress.queue_draw()
+        if not info:
+            self.resize(1, 1)   # shrink back when the media row goes
+        return True
+
+    def load_art(self, url):
+        if url.startswith("lookup:"):
+            artist, title = url[7:].split("\n", 1)
+            found = lookup_cover(artist, title)
+            path = art_file(found) if found else None
+        else:
+            path = art_file(url)
+        cells = dither_art(path, ART // CELL) if path else None
+        GLib.idle_add(self.set_art, url, cells)
+
+    def set_art(self, url, cells):
+        if url == self.art_url:
+            self.art_cells = cells
+            self.art.queue_draw()
+        return False
+
+    def draw_art(self, _area, cr):
+        cr.set_source_rgb(*self.fg)
+        if self.art_cells:
+            for y, row in enumerate(self.art_cells):
+                for x, on in enumerate(row):
+                    if on:
+                        cr.rectangle(x * CELL, y * CELL, CELL, CELL)
+            cr.fill()
+        else:
+            # no art: a framed square with a note in it
+            cr.set_line_width(2)
+            cr.rectangle(1, 1, ART - 2, ART - 2)
+            cr.stroke()
+            cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(40)
+            ext = cr.text_extents("󰝚")
+            cr.move_to(ART / 2 - ext.width / 2 - ext.x_bearing, ART / 2 - ext.height / 2 - ext.y_bearing)
+            cr.show_text("󰝚")
+        return True
+
+    def draw_progress(self, area, cr):
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        cols, rows = w // CELL, h // CELL
+        done = 0.0
+        if self.info:
+            try:
+                done = min(int(self.info["position"]) / max(int(self.info["mpris:length"]), 1), 1.0)
+            except ValueError:
+                done = 0.0
+        filled = round(cols * done)
+        cr.set_source_rgb(*self.fg)
+        for cy in range(rows):
+            for cx in range(cols):
+                if cx < filled or bayer(cx, cy) < 0.12:
+                    cr.rectangle(cx * CELL, cy * CELL, CELL, CELL)
+        cr.fill()
+        return True
+
+    def watch_pointer(self):
+        """Close once the pointer has been away from the panel (and the strip above it,
+        up to the screen's top edge) for LEAVE ms."""
+        pos = cursor()
+        win = self.get_window()
+        if pos is None or win is None:
+            return True
+        mon = Gdk.Display.get_default().get_monitor_at_window(win).get_geometry()
+        w, h = self.get_allocated_width(), self.get_allocated_height()
+        top = GtkLayerShell.get_margin(self, GtkLayerShell.Edge.TOP)
+        x0 = mon.x + (mon.width - w) / 2 - MARGIN
+        x1 = mon.x + (mon.width + w) / 2 + MARGIN
+        y1 = mon.y + top + h + MARGIN
+        if x0 <= pos[0] <= x1 and mon.y <= pos[1] <= y1:
+            self.away = 0
+        else:
+            self.away += POLL
+            if self.away >= LEAVE:
+                Gtk.main_quit()
+                return False
+        return True
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "weather":   # print the weather answer (for testing)
+        print(json.dumps(fetch_weather(force="--now" in sys.argv), indent=1))
+        sys.exit(0)
+    import fcntl
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(0)   # already open
+    Panel()
+    Gtk.main()

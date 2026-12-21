@@ -1,0 +1,18 @@
+#!/bin/sh
+# One line for the lock screen: what's playing ("󰐊 title · artist"), or nothing.
+# hyprlock labels take Pango markup, so &, < and > are escaped.
+command -v playerctl >/dev/null 2>&1 || exit 0
+line=$(playerctl metadata --format '{{status}}|{{title}}|{{artist}}' 2>/dev/null) || exit 0
+status=${line%%|*}; rest=${line#*|}; title=${rest%%|*}; artist=${rest#*|}
+[ -n "$title" ] || exit 0
+case "$status" in Playing) icon="󰐊" ;; Paused) icon="󰏤" ;; *) exit 0 ;; esac
+# Spotify and others in a browser send "song • artists" as the title
+if [ -z "$artist" ]; then
+    case "$title" in *" • "*) artist=${title#* • }; title=${title%% • *} ;; esac
+fi
+# paused with no artist is usually just a page name (a paused Spotify tab): skip it
+[ "$status" = Paused ] && [ -z "$artist" ] && exit 0
+text="$title"; [ -n "$artist" ] && text="$title · $artist"
+# keep it inside the box
+[ ${#text} -gt 44 ] && text="$(printf '%s' "$text" | cut -c1-43)…"
+printf '%s  %s\n' "$icon" "$text" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'

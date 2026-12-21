@@ -1,0 +1,31 @@
+#!/bin/sh
+# Rough location for the light/dark switch and the weather: prints "LAT LON".
+# Rounded to one decimal (about 10 km). Asked of geoclue (the same source night
+# light uses) at most once a day; ~/.config/dithershell/location ("LAT LON") overrides
+# it. Prints nothing (exit 1) when there's no location.
+override="$HOME/.config/dithershell/location"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/dithershell/location"
+round() { awk '{ printf "%.1f %.1f\n", $1, $2 }'; }
+
+if [ -s "$override" ]; then
+    head -n1 "$override" | round
+    exit 0
+fi
+if [ -s "$cache" ] && [ $(( $(date +%s) - $(stat -c %Y "$cache") )) -lt 86400 ]; then
+    cat "$cache"
+    exit 0
+fi
+where=/usr/lib/geoclue-2.0/demos/where-am-i
+[ -x "$where" ] || where=/usr/libexec/geoclue-2.0/demos/where-am-i
+loc=$(timeout 15 "$where" -t 10 2>/dev/null | awk '
+    /^Latitude:/ { gsub(/°/, "", $2); lat = $2 }
+    /^Longitude:/ { gsub(/°/, "", $2); if (lat != "") { print lat, $2; exit } }' | round)
+if [ -n "$loc" ]; then
+    mkdir -p "${cache%/*}"
+    echo "$loc" > "$cache"
+    echo "$loc"
+elif [ -s "$cache" ]; then
+    cat "$cache"          # geoclue didn't answer: yesterday's is fine
+else
+    exit 1
+fi

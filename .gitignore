@@ -1,5 +1,6 @@
 # written by hyprland/look.lua on every load
 config/hypr/hyprlock.conf
+config/hypr/hyprlock-media.conf
 config/hypr/hypridle.conf
 # per-host, written by nwg-displays
 config/hypr/monitors.*

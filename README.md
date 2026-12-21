@@ -30,14 +30,17 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 ## Getting around
 
 - Top-right corner: quick settings. Bottom-right corner: system menu. Middle of the
-  top edge: now playing.
-- The bell on the bar lists notifications you missed.
+  top edge: dashboard (now playing, calendar, system stats, weather).
+- Super+Tab shows every workspace. Click a window to go to it, drag it onto
+  another workspace to move it there, middle-click to close it.
+- The bell on the bar lists notifications you missed. The box shows how many
+  package updates are waiting; click it to update in a terminal.
 - `dithershell-settings`, `/settings` in the launcher, or the button left of the
   workspaces opens the settings
   window: theme, wallpaper, bar, night light, Wi-Fi, Bluetooth, audio, displays,
   lock screen and the rest.
 - `/theme` and `/wallpaper` in the launcher to open those pickers, `/keys` for
-  the keybind list.
+  the keybind list, `/overview` for the workspaces. `=` starts a sum: `=12*7`.
 
 | Key | Does |
 | --- | --- |
@@ -45,6 +48,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 | Super+T / W / E / C | terminal / browser / files / editor |
 | Super+Q | close window (or the open menu) |
 | Super+L | lock |
+| Super+Tab | workspace overview |
 | Super+V / Super+Period | clipboard / emoji |
 | Print, Super+Shift+S | screenshot, region screenshot |
 | Ctrl+Alt+Delete | session menu |
@@ -65,6 +69,9 @@ Pick one in the settings window, or set
 The theme also reaches kitty, foot, GTK and Qt apps, xclock, and Firefox if
 textfox is installed.
 
+To switch between a light and a dark theme at sunrise and sunset, turn on
+"light and dark by time" on the settings window's theme page.
+
 ## Where things are
 
 - `config/hypr/hyprland/user.lua`: your own binds and overrides (copy
@@ -72,6 +79,12 @@ textfox is installed.
 - `~/.config/hypr/monitors.lua`: monitor layout, per machine
 - `~/.config/kitty/local.conf`: kitty overrides, per machine
 - `~/.config/dithershell/`: what the settings window saves
+- `~/.config/dithershell/location`: `LAT LON`, if you'd rather set it than have
+  geoclue find it (light/dark switching and weather use it)
+
+The dashboard's weather comes from [open-meteo.com](https://open-meteo.com),
+which gets your location rounded to about 10 km. Switch it off on the settings
+window's toggles page.
 
 `look.lua` is the hub. On every reload it reads the theme and writes the waybar,
 rofi, foot, hyprlock and hypridle configs.

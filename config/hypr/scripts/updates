@@ -1,0 +1,60 @@
+#!/bin/sh
+# Package updates for the bar.
+#   updates waybar    JSON for the bar's custom/updates module: a box and the count
+#                     (hidden when there's nothing). Checks at most once an hour.
+#   updates check     check now (repos, plus the AUR when paru or yay is installed)
+#   updates list      the pending updates, one per line
+#   updates run       open a terminal that updates everything, then recheck
+# The check never touches pacman's own databases: like checkupdates (pacman-contrib),
+# it syncs a private copy under $XDG_RUNTIME_DIR with fakeroot. checkupdates is used
+# when it's installed.
+run_dir="${XDG_RUNTIME_DIR:-/tmp}/dithershell-updates"
+cache="$run_dir/list"
+max_age=3600
+mkdir -p "$run_dir"
+
+aur_helper() { for h in paru yay; do command -v "$h" >/dev/null 2>&1 && { echo "$h"; return; }; done; }
+
+check() {
+    exec 9>"$run_dir/lock"
+    flock -n 9 || { flock 9; return; }   # another check is running: wait for it
+    {
+        if command -v checkupdates >/dev/null 2>&1; then
+            checkupdates 2>/dev/null
+        elif command -v fakeroot >/dev/null 2>&1; then
+            db="$run_dir/db"; mkdir -p "$db"
+            ln -sfn /var/lib/pacman/local "$db/local"
+            # (pacman 7 downloads in a sandbox only root can set up: off for this copy)
+            fakeroot -- pacman -Sy --disable-sandbox --dbpath "$db" --logfile /dev/null >/dev/null 2>&1 &&
+                pacman -Qu --dbpath "$db" 2>/dev/null
+        fi
+        h=$(aur_helper); [ -n "$h" ] && "$h" -Qua 2>/dev/null | sed 's/$/ (aur)/'
+    } | grep -v '\[ignored\]' > "$cache.tmp"
+    mv -f "$cache.tmp" "$cache"
+}
+
+fresh() { [ -f "$cache" ] && [ $(( $(date +%s) - $(stat -c %Y "$cache") )) -lt $max_age ]; }
+
+case "${1:-waybar}" in
+    check) check; pkill -u "$(id -u)" -RTMIN+9 -x waybar ;;
+    list) fresh || check; cat "$cache" ;;
+    waybar)
+        fresh || check
+        n=$(grep -c . "$cache" 2>/dev/null)
+        if [ "${n:-0}" -gt 0 ]; then
+            # tooltip: the first 20, newline-separated (JSON-escaped)
+            tip=$(head -n 20 "$cache" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk 'BEGIN{ORS="\\n"} {print}')
+            [ "$n" -gt 20 ] && tip="$tip…and $((n - 20)) more\\n"
+            printf '{"text": "<span font_family=\x27Terminess Nerd Font\x27 size=\x2713.5pt\x27>󰏗</span> %s", "class": "on", "tooltip": "%s update%s (click to update)\\n\\n%s"}\n' \
+                "$n" "$n" "$( [ "$n" = 1 ] || echo s)" "$tip"
+        else
+            printf '{"text": ""}\n'
+        fi ;;
+    run)
+        h=$(aur_helper)
+        if [ -n "$h" ]; then cmd="$h -Syu"; else cmd="sudo pacman -Syu"; fi
+        term=$(sed -n 's/^ *terminal *= *"\([^"]*\)".*/\1/p' "$HOME/.config/hypr/variables.lua" | head -n1)
+        "${term:-kitty}" -e sh -c "$cmd; printf '\\nDone. Press Enter to close. '; read _"
+        check; pkill -u "$(id -u)" -RTMIN+9 -x waybar ;;
+    *) echo "usage: updates [waybar|check|list|run]" >&2; exit 2 ;;
+esac

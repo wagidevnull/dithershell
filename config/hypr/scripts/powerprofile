@@ -1,0 +1,62 @@
+#!/bin/sh
+# Power profile (power-profiles-daemon): power saver, balanced or performance.
+#   powerprofile              pick one in rofi
+#   powerprofile get          prints the current one
+#   powerprofile set NAME     power-saver | balanced | performance
+#   powerprofile cycle        next one (the bar icon's click)
+#   powerprofile list         the ones this machine has
+#   powerprofile waybar       JSON for the bar's custom/power module (shown unless balanced)
+# The daemon remembers the profile across reboots itself.
+have() { command -v powerprofilesctl >/dev/null 2>&1; }
+get() { powerprofilesctl get 2>/dev/null; }
+# the ones this machine has, lowest power first
+list() {
+    avail=$(powerprofilesctl list 2>/dev/null | sed -n 's/^[* ] *\([a-z-]*\):$/\1/p')
+    for p in power-saver balanced performance; do
+        printf '%s\n' "$avail" | grep -qx "$p" && echo "$p"
+    done
+}
+label() { case "$1" in power-saver) echo "power saver" ;; *) echo "$1" ;; esac; }
+bar() { pkill -u "$(id -u)" -RTMIN+9 -x waybar; }
+
+set_profile() {
+    powerprofilesctl set "$1" || { notify-send -a dithershell "Power profile" "couldn't switch to $(label "$1")" 2>/dev/null; return 1; }
+    bar
+    notify-send -a dithershell "Power: $(label "$1")" 2>/dev/null
+}
+
+if ! have; then
+    case "$1" in waybar) printf '{"text": ""}\n' ;; get) echo none ;; *) echo "power-profiles-daemon isn't installed" >&2; exit 1 ;; esac
+    exit 0
+fi
+
+case "$1" in
+    get) get ;;
+    list) list ;;
+    set) case "$2" in power-saver|balanced|performance) set_profile "$2" ;; *) echo "usage: powerprofile set power-saver|balanced|performance" >&2; exit 2 ;; esac ;;
+    cycle)
+        cur=$(get); next=""; first=""; take=""
+        for p in $(list); do
+            [ -z "$first" ] && first=$p
+            [ -n "$take" ] && [ -z "$next" ] && next=$p
+            [ "$p" = "$cur" ] && take=1
+        done
+        set_profile "${next:-$first}" ;;
+    waybar)
+        case "$(get)" in
+            power-saver) printf '{"text": "󰌪", "class": "saver", "tooltip": "Power saver (click for the next profile)"}\n' ;;
+            performance) printf '{"text": "󰓅", "class": "performance", "tooltip": "Performance (click for the next profile)"}\n' ;;
+            *) printf '{"text": ""}\n' ;;
+        esac ;;
+    ""|menu)
+        cur=$(get); rows=""; i=0; sel=0
+        for p in $(list); do
+            [ "$p" = "$cur" ] && sel=$i
+            rows="$rows$(label "$p")
+"; i=$((i + 1))
+        done
+        pick=$(printf '%s' "$rows" | rofi -dmenu -i -no-custom -p power -l "$i" -selected-row "$sel" \
+            -location 3 -xoffset -20 -yoffset 20) || exit 0
+        case "$pick" in "power saver") set_profile power-saver ;; *) set_profile "$pick" ;; esac ;;
+    *) echo "usage: powerprofile [menu|get|set NAME|cycle|list|waybar]" >&2; exit 2 ;;
+esac

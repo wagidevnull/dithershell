@@ -6,6 +6,8 @@
 #   /wallpaper   wallpaper picker
 #   /settings    the dithershell settings window
 #   /keys        keybind list
+#   /overview    workspace overview
+#   =EXPR        calculator (scripts/calc), e.g. =12*7
 # Anything else does nothing.
 scripts="$HOME/.config/hypr/scripts"
 [ "${ROFI_RETV:-0}" = 2 ] || exit 0   # initial call: no rows
@@ -15,4 +17,6 @@ case "$cmd" in
     /wallpaper) setsid -f dithershell-wallpaper >/dev/null 2>&1 ;;
     /settings) setsid -f dithershell-settings >/dev/null 2>&1 ;;
     /keys) setsid -f "$scripts/keybinds" >/dev/null 2>&1 ;;
+    /overview) setsid -f "$scripts/overview" >/dev/null 2>&1 ;;
+    =*) setsid -f "$scripts/calc" "$cmd" >/dev/null 2>&1 ;;
 esac

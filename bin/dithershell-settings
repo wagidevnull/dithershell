@@ -37,6 +37,10 @@ SCRIPTS = HOME + "/.config/hypr/scripts"
 MONITORS = HOME + "/.config/hypr/monitors.lua"
 BAR_POS = os.path.join(CONF, "bar-position")
 CLOCK12 = os.path.join(CONF, "clock-12h")
+THEME_AUTO = os.path.join(CONF, "theme-auto")  # "DAY NIGHT" themes, or missing when off
+OFF_WEATHER = os.path.join(CONF, "off-weather")   # the dashboard's weather, off while this exists
+WEATHER_UNITS = os.path.join(CONF, "weather-units")
+UNITS = [("°C", "c"), ("°F", "f")]
 BAR_START = os.path.join(CONF, "bar-start")      # d, distro or off (look.lua reads it)
 BAR_WS = os.path.join(CONF, "bar-workspaces")    # how many workspaces the bar always shows
 START_STYLES = [("dithershell d", "d"), ("distro logo", "distro"), ("off", "off")]
@@ -439,6 +443,13 @@ class Settings(Gtk.ApplicationWindow):
                         run(SCRIPTS + "/caffeine", "status") == "on", self.on_caffeine)
         self.switch_row(page, "do not disturb", "hide notification popups",
                         run(SCRIPTS + "/dnd", "status") == "on", self.on_dnd)
+        profiles = (run(SCRIPTS + "/powerprofile", "list") or "").split()
+        if profiles:
+            cur = run(SCRIPTS + "/powerprofile", "get")
+            self.choice_row(page, "power profile", "the bar shows it unless balanced",
+                            [p.replace("-", " ") for p in profiles],
+                            profiles.index(cur) if cur in profiles else 0,
+                            lambda i: self.work(lambda: run(SCRIPTS + "/powerprofile", "set", profiles[i])))
         night = (run(SCRIPTS + "/nightlight", "get") or "on 4500 auto").split()
         self.switch_row(page, "night light", "a warmer screen", night[0] == "on", self.on_nightlight)
         # its options, indented under the switch and shown only while it's on
@@ -453,7 +464,17 @@ class Settings(Gtk.ApplicationWindow):
                         1 if night[2] == "always" else 0,
                         lambda i: self.work(lambda: run(SCRIPTS + "/nightlight", "mode", NIGHT_MODES[i][1])))
 
+        weather = not os.path.exists(OFF_WEATHER)
+        self.switch_row(page, "weather", "on the dashboard, from open-meteo.com (sends your rough location)",
+                        weather, self.on_weather)
+        self.weather_opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24, visible=weather)
+        page.append(self.weather_opts)
+        units = read_first(WEATHER_UNITS) or ("f" if os.environ.get("LANG", "").startswith("en_US") else "c")
+        self.choice_row(self.weather_opts, "units", "", [label for label, _ in UNITS],
+                        1 if units == "f" else 0, lambda i: self.write_file(WEATHER_UNITS, UNITS[i][1]))
+
         page = self.page("theme", "theme")
+        self.build_theme_auto(page)
         ring_row = Gtk.Box(spacing=12)
         self.ring_label = self.label("inner ring", "ds-note")
         ring_row.append(self.ring_label)
@@ -1266,6 +1287,26 @@ class Settings(Gtk.ApplicationWindow):
                                    after=lambda ok: self.night_opts.set_visible(
                                        run(SCRIPTS + "/nightlight", "status") == "on"))
 
+    def on_weather(self, sw, state):
+        try:
+            if state and os.path.exists(OFF_WEATHER):
+                os.remove(OFF_WEATHER)
+            elif not state:
+                os.makedirs(CONF, exist_ok=True)
+                open(OFF_WEATHER, "w").close()
+        except OSError:
+            return True
+        self.weather_opts.set_visible(state)
+        return False
+
+    def write_file(self, path, value):
+        try:
+            os.makedirs(CONF, exist_ok=True)
+            with open(path, "w") as f:
+                f.write(value + "\n")
+        except OSError:
+            pass
+
     def on_dnd(self, sw, state):
         if (run(SCRIPTS + "/dnd", "status") == "on") == state:
             return False
@@ -1344,6 +1385,52 @@ class Settings(Gtk.ApplicationWindow):
             card.set_cursor(Gdk.Cursor.new_from_name("pointer"))
             flow.append(card)
         self.theme_box.append(flow)
+
+    def build_theme_auto(self, page):
+        """Switch + day/night theme menus (scripts/theme-auto reads ~/.config/dithershell/theme-auto)."""
+        pals = all_palettes()
+
+        def bright(p):
+            h = p.get("bg", "#000000").lstrip("#")
+            r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        # light themes first in the day menu, dark first in the night menu
+        self.auto_day = [n for n, p in sorted(pals, key=lambda np: -bright(np[1]))]
+        self.auto_night = list(reversed(self.auto_day))
+        pair = (read_first(THEME_AUTO) or "").split()
+        on = len(pair) == 2
+        day = pair[0] if on else self.auto_day[0]
+        night = pair[1] if on else (self.theme_name if self.theme_name in self.auto_night else self.auto_night[0])
+        self.auto_switch = self.switch_row(page, "light and dark by time", "switches at sunrise and sunset",
+                                           on, self.on_theme_auto)
+        self.auto_opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24, visible=on)
+        page.append(self.auto_opts)
+        self.auto_day_menu = self.choice_row(self.auto_opts, "day", "", self.auto_day,
+                                             self.auto_day.index(day) if day in self.auto_day else 0,
+                                             lambda i: self.save_theme_auto())
+        self.auto_night_menu = self.choice_row(self.auto_opts, "night", "", self.auto_night,
+                                               self.auto_night.index(night) if night in self.auto_night else 0,
+                                               lambda i: self.save_theme_auto())
+
+    def save_theme_auto(self, on=True):
+        try:
+            os.makedirs(CONF, exist_ok=True)
+            if on:
+                with open(THEME_AUTO, "w") as f:
+                    f.write("%s %s\n" % (self.auto_day[self.auto_day_menu.get_selected()],
+                                          self.auto_night[self.auto_night_menu.get_selected()]))
+            elif os.path.exists(THEME_AUTO):
+                os.remove(THEME_AUTO)
+        except OSError:
+            return
+        if on:  # the right one for now, straight away
+            self.work(lambda: run(SCRIPTS + "/theme-auto", "apply"))
+
+    def on_theme_auto(self, sw, state):
+        self.save_theme_auto(state)
+        self.auto_opts.set_visible(state)
+        return False
 
     def set_theme(self, name):
         if name == self.theme_name:

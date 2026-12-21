@@ -197,8 +197,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false,
         "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
     },
-    "modules-right": ]] .. (bar_side and '["custom/record", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "tray", "custom/battery", "clock"]'
-                                      or '["custom/record", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/record", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "tray", "custom/battery", "clock"]'
+                                      or '["custom/record", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
         "persistent-workspaces": { "*": ]] .. bar_ws .. [[ },
@@ -239,6 +239,24 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "signal": 9,
         "interval": 5,
         "on-click": "pkill -u $(id -u) -x rofi || ]] .. home .. [[/.config/hypr/scripts/notifications open"
+    },
+    "custom/updates": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/updates waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": 600,
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/updates run",
+        "on-click-right": "]] .. home .. [[/.config/hypr/scripts/updates check"
+    },
+    "custom/power": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/powerprofile waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": 30,
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/powerprofile cycle",
+        "on-click-right": "]] .. home .. [[/.config/hypr/scripts/powerprofile menu"
     },
     "custom/nightlight": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/nightlight waybar",
@@ -323,8 +341,9 @@ window#waybar.empty #window { padding: 0; }
 
 #custom-nightlight.off { opacity: 0.4; }
 #custom-notifications { color: @yellow@; margin: 0 4px; padding: 0 4px; }
+#custom-updates { color: @green@; margin: 0 4px; padding: 0 4px; }
 #custom-record { background: @red@; color: @bg@; margin: 0 6px; padding: 0 6px; }
-#custom-caffeine, #custom-dnd, #custom-nightlight { padding: 0 4px; margin: 0 4px; color: @yellow@;
+#custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { padding: 0 4px; margin: 0 4px; color: @yellow@;
     /* full-size Nerd Font icons (the Mono variant squeezes them into one cell), sized like the 16 px tray icons */
     font-family: "Terminess Nerd Font"; font-size: 18px; }
 #tray { margin: 0 8px; }
@@ -347,12 +366,12 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 #image.start { padding: 8px 0 6px; margin: 0; }
 /* custom blocks are only as wide as their text and sit at the left: make them as
    wide as the bar, and their "align": 0.5 centres the text */
-#custom-layout, #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-battery { min-width: 44px; padding-left: 0; padding-right: 0; }
+#custom-layout, #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power, #custom-battery { min-width: 44px; padding-left: 0; padding-right: 0; }
 /* the icon font's characters have extra room on the left: 5 px on the right evens it */
-#custom-caffeine, #custom-dnd, #custom-nightlight { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
+#custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
 #custom-battery { font-size: 12px; }
 #custom-record { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 11px; }
-#custom-notifications { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }
+#custom-notifications, #custom-updates { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }
 #tray { margin: 8px 0; }
 #custom-battery, #clock { padding: 2px 0; margin: 6px 0; }
 #clock { margin-bottom: 10px; }
@@ -453,6 +472,7 @@ element selected.normal, element selected.active, element selected.urgent { back
 element-text, element-icon { background-color: transparent; text-color: inherit; }
 element-icon { size: 1.2em; }
 message { border: 2px 0 0 0; border-color: @fg; padding: 6px 0 0 0; }
+textbox { text-color: @fg; background-color: transparent; }
 ]]):gsub("@(%w+)@", function(k) return c[k] or c.fg end))
 
 ----------------------------------------------------------------------------
@@ -480,7 +500,25 @@ os.execute('[ -f "' .. home .. '/.config/dithershell/palettize" ] && setsid -f '
 -- login screen (dithershell-sddm install): new theme colours and clock format for SDDM
 os.execute('[ -w /var/lib/dithershell/sddm ] && setsid -f ' .. home ..
     '/.local/bin/dithershell-sddm sync >/dev/null 2>&1')
-write(home .. "/.config/hypr/hyprlock.conf", "# " .. header .. "\n" .. ([[
+-- two layouts: dithershell-lock picks hyprlock-media.conf (a taller box, with what's
+-- playing under the password field) when something is playing as the screen locks
+local function lock_conf(media)
+    local at = media and { BOX = 260, INNER = 234, CLOCK = 65, DATE = 20, INPUT = -35 }
+                      or { BOX = 220, INNER = 194, CLOCK = 45, DATE = 0, INPUT = -55 }
+    at.BG, at.FG, at.RED = rgba(c.bg), rgba(c.fg), rgba(c.red)
+    at.MEDIA = media and ([[
+# what's playing
+label {
+    text = cmd[update:2000] ]] .. home .. [[/.config/hypr/scripts/lock-media
+    color = ]] .. rgba(c.fg) .. [[
+
+    font_family = Terminess Nerd Font
+    font_size = 12
+    position = 0, -88
+    halign = center
+    valign = center
+}]]) or ""
+    return "# " .. header .. "\n" .. ([[
 general {
     hide_cursor = true
     grace = 0
@@ -501,7 +539,7 @@ background {
 
 # framed box in the middle, like a window
 shape {
-    size = 460, 220
+    size = 460, @BOX@
     color = @BG@
     rounding = 0
     border_size = 6
@@ -511,7 +549,7 @@ shape {
     valign = center
 }
 shape {
-    size = 434, 194
+    size = 434, @INNER@
     color = @BG@
     rounding = 0
     border_size = 2
@@ -526,7 +564,7 @@ label {
     color = @FG@
     font_family = Terminess Nerd Font Bold
     font_size = 48
-    position = 0, 45
+    position = 0, @CLOCK@
     halign = center
     valign = center
 }
@@ -535,7 +573,7 @@ label {
     color = @FG@
     font_family = Terminess Nerd Font
     font_size = 14
-    position = 0, 0
+    position = 0, @DATE@
     halign = center
     valign = center
 }
@@ -556,19 +594,21 @@ input-field {
     dots_rounding = 0
     dots_size = 0.25
     fade_on_empty = false
-    position = 0, -55
+    position = 0, @INPUT@
     halign = center
     valign = center
 }
-]]):gsub("@(%u+)@", {
-    BG = rgba(c.bg), FG = rgba(c.fg), RED = rgba(c.red),
-}) .. (lockfade and [[
+@MEDIA@
+]]):gsub("@(%u+)@", at) .. (lockfade and [[
 
 # the lockfade plugin fades the lock screen (as a dither); hyprlock's own fade would stack on it
 animations {
     enabled = false
 }
-]] or ""))
+]] or "")
+end
+write(home .. "/.config/hypr/hyprlock.conf", lock_conf(false))
+write(home .. "/.config/hypr/hyprlock-media.conf", lock_conf(true))
 
 -- dithershell-lock runs hyprlock and builds the windows back in on unlock
 write(home .. "/.config/hypr/hypridle.conf", "# Written by ~/.config/hypr/hyprland/look.lua. Edits are overwritten.\n" .. [[

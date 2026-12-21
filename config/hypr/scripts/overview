@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""Workspace overview: every workspace at once, its windows drawn to scale with their
+app icons dithered in the theme's colours. Covers the focused monitor; the desktop
+shows through a dithered veil. Running it again closes it.
+
+    overview
+
+Click a window: go to it. Click elsewhere in a workspace: go there.
+Drag a window onto another workspace: move it there (the overview stays open).
+Middle-click a window: close it.
+Keys: 1-9 and 0 go to that workspace, arrows pick one, Enter goes, Esc closes.
+"""
+import fcntl
+import json
+import math
+import os
+import signal
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+gi.require_version("PangoCairo", "1.0")
+gi.require_version("Pango", "1.0")
+import cairo  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo  # noqa: E402
+
+try:
+    gi.require_version("GioUnix", "2.0")
+    from gi.repository import GioUnix  # noqa: E402
+    DesktopAppInfo = GioUnix.DesktopAppInfo
+except (ValueError, ImportError):
+    DesktopAppInfo = Gio.DesktopAppInfo
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+LOCK = os.environ.get("DS_OVERVIEW_LOCK",
+                      os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-overview.lock"))
+CELL = 2          # px per dither cell
+VEIL = 0.82       # share of the screen the veil covers
+GAP = 28          # px between workspaces
+EDGE = 70         # px from the screen edge to the grid
+MAX_COLS = 5
+DRAG = 6          # px the pointer moves before a press becomes a drag
+FONT = "Terminess Nerd Font"
+
+
+def hypr(*args):
+    try:
+        return json.loads(subprocess.run(["hyprctl", *args, "-j"], capture_output=True, text=True,
+                                         timeout=2).stdout)
+    except (subprocess.SubprocessError, ValueError):
+        return []
+
+
+def dispatch(lua):
+    subprocess.run(["hyprctl", "dispatch", lua], capture_output=True)
+
+
+def theme():
+    out = subprocess.run(
+        ["lua", "-e", 'local c = dofile(os.getenv("T")).colors print(c.bg) print(c.fg)'],
+        capture_output=True, text=True, env={**os.environ, "T": CONF + "/theme.lua"}).stdout.split()
+    return out[:2] if len(out) >= 2 else ["#1b2230", "#d8ceb3"]
+
+
+def rgb(hexstr):
+    return tuple(int(hexstr[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def mix(a, b, t):
+    return tuple(x + (y - x) * t for x, y in zip(a, b))
+
+
+def bayer(x, y):
+    x, y = x & 7, y & 7
+    a = x ^ y
+    v = ((a & 1) << 5) | ((x & 1) << 4) | ((a & 2) << 2) | ((x & 2) << 1) | ((a & 4) >> 1) | ((x & 4) >> 2)
+    return (v + 0.5) / 64.0
+
+
+def bar_workspaces():
+    try:
+        n = int(open(CONF + "/bar-workspaces").read().strip())
+        return n if 1 <= n <= 10 else 9
+    except (OSError, ValueError):
+        return 9
+
+
+def veil_pattern(bg, share):
+    """A repeating 8x8-cell tile: bg on `share` of the cells, see-through on the rest."""
+    size = 8 * CELL
+    s = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    cr = cairo.Context(s)
+    cr.set_source_rgb(*bg)
+    for y in range(8):
+        for x in range(8):
+            if bayer(x, y) < share:
+                cr.rectangle(x * CELL, y * CELL, CELL, CELL)
+    cr.fill()
+    pat = cairo.SurfacePattern(s)
+    pat.set_extend(cairo.EXTEND_REPEAT)
+    return pat
+
+
+class Icons:
+    """App icons for window classes, dithered to one colour (cached)."""
+
+    def __init__(self, colour):
+        self.colour = colour
+        self.cache = {}
+        self.theme = Gtk.IconTheme.get_default()
+        self.by_wmclass = None
+
+    def icon_name(self, cls):
+        cands = [cls, cls.lower(), cls.split(".")[-1].lower()]
+        for c in cands:
+            try:
+                app = DesktopAppInfo.new(c + ".desktop")
+            except TypeError:
+                app = None
+            if app and app.get_icon():
+                return app.get_icon()
+        if self.by_wmclass is None:
+            self.by_wmclass = {}
+            for app in Gio.AppInfo.get_all():
+                wm = app.get_string("StartupWMClass") if hasattr(app, "get_string") else None
+                if wm and app.get_icon():
+                    self.by_wmclass[wm.lower()] = app.get_icon()
+        if cls.lower() in self.by_wmclass:
+            return self.by_wmclass[cls.lower()]
+        for c in cands:
+            if self.theme.has_icon(c):
+                return Gio.ThemedIcon.new(c)
+        return None
+
+    def get(self, cls, size):
+        size = max(8, int(size) // CELL * CELL)
+        key = (cls, size)
+        if key in self.cache:
+            return self.cache[key]
+        surf = None
+        icon = self.icon_name(cls) if cls else None
+        pix = None
+        if icon is not None:
+            try:
+                info = self.theme.lookup_by_gicon(icon, size, Gtk.IconLookupFlags.FORCE_SIZE)
+                pix = info.load_icon() if info else None
+            except GLib.Error:
+                pix = None
+        if pix is not None:
+            surf = self.dither(pix, size)
+        self.cache[key] = surf
+        return surf
+
+    def dither(self, pix, size):
+        pix = pix.scale_simple(size // CELL, size // CELL, 2)  # GdkPixbuf.InterpType.BILINEAR
+        if not pix.get_has_alpha():
+            pix = pix.add_alpha(False, 0, 0, 0)
+        w, h, rs, data = pix.get_width(), pix.get_height(), pix.get_rowstride(), pix.get_pixels()
+        lum = []
+        for y in range(h):
+            for x in range(w):
+                i = y * rs + x * 4
+                r, g, b, a = data[i], data[i + 1], data[i + 2], data[i + 3]
+                lum.append((x, y, (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, a / 255))
+        solid = [v for _, _, v, a in lum if a > 0.5]
+        lo, hi = (min(solid), max(solid)) if solid else (0, 1)
+        span = max(hi - lo, 0.25)
+        s = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+        cr = cairo.Context(s)
+        cr.set_source_rgb(*self.colour)
+        for x, y, v, a in lum:
+            if a <= 0.5:
+                continue
+            # the icon's own shape stays solid at the edges, its shading becomes dither
+            v = 0.25 + 0.75 * (v - lo) / span
+            if bayer(x, y) < v:
+                cr.rectangle(x * CELL, y * CELL, CELL, CELL)
+        cr.fill()
+        return s
+
+
+class Overview(Gtk.Window):
+    def __init__(self):
+        super().__init__()
+        bg, fg = theme()
+        self.bg, self.fg = rgb(bg), rgb(fg)
+        self.dim = mix(self.bg, self.fg, 0.35)
+        self.box_fill = mix(self.bg, self.fg, 0.06)
+        self.win_fill = mix(self.bg, self.fg, 0.14)
+        self.veil = veil_pattern(self.bg, VEIL)
+        self.icons = Icons(self.fg)
+        self.hover = None        # ("ws", id) or ("win", address)
+        self.pick = None         # keyboard choice: workspace id
+        self.press = None        # (x, y, hit) at button press
+        self.dragging = None     # client being dragged
+        self.drag_at = (0, 0)
+
+        mons = hypr("monitors")
+        self.mon = next((m for m in mons if m.get("focused")), mons[0] if mons else None)
+        if self.mon is None:
+            sys.exit(1)
+        self.mons = {m["name"]: m for m in mons}
+
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_namespace(self, "dithershell-overview")
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                     GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(self, edge, True)
+        GtkLayerShell.set_exclusive_zone(self, -1)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        display = Gdk.Display.get_default()
+        for i in range(display.get_n_monitors()):
+            g = display.get_monitor(i).get_geometry()
+            if (g.x, g.y) == (self.mon["x"], self.mon["y"]):
+                GtkLayerShell.set_monitor(self, display.get_monitor(i))
+        screen = self.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+        self.set_app_paintable(True)
+
+        self.area = Gtk.DrawingArea()
+        self.area.connect("draw", self.draw)
+        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                             | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.area.connect("button-press-event", self.on_press)
+        self.area.connect("button-release-event", self.on_release)
+        self.area.connect("motion-notify-event", self.on_motion)
+        self.add(self.area)
+        self.connect("key-press-event", self.on_key)
+        self.connect("size-allocate", lambda *_: self.layout())
+        self.load()
+        self.pick = self.current
+        self.show_all()
+
+    # -- data -------------------------------------------------------------
+    def load(self):
+        clients = [c for c in hypr("clients") if c.get("mapped", True) and not c.get("hidden")]
+        workspaces = {w["id"]: w for w in hypr("workspaces") if w["id"] > 0}
+        self.current = self.mon["activeWorkspace"]["id"]
+        used = [w for w in workspaces if workspaces[w]["windows"]]
+        count = max([bar_workspaces(), self.current] + [w for w in used if w <= 10])
+        self.ids = list(range(1, count + 1))
+        self.ws_mon = {i: self.mons.get(workspaces.get(i, {}).get("monitor"), self.mon) for i in self.ids}
+        self.clients = {i: [] for i in self.ids}
+        for c in sorted(clients, key=lambda c: -c.get("focusHistoryID", 0)):  # most recent drawn last
+            wid = c["workspace"]["id"]
+            if wid in self.clients:
+                self.clients[wid].append(c)
+        last = [c for c in clients if c.get("focusHistoryID") == 0]
+        self.focused = last[0]["address"] if last else None
+        self.layout()
+
+    def layout(self):
+        w, h = self.get_allocated_width(), self.get_allocated_height()
+        if w <= 1:
+            w = int(self.mon["width"] / self.mon["scale"])
+            h = int(self.mon["height"] / self.mon["scale"])
+        n = len(self.ids)
+        aspect = (self.mon["height"] / self.mon["width"]) if self.mon["width"] else 9 / 16
+
+        def fit(cols):
+            rows = math.ceil(n / cols)
+            bw = (w - 2 * EDGE - (cols - 1) * GAP) / cols
+            bh = bw * aspect
+            if rows * bh + (rows - 1) * GAP > h - 2 * EDGE:   # too tall: fit the height instead
+                bh = (h - 2 * EDGE - (rows - 1) * GAP) / rows
+                bw = bh / aspect
+            return bw, bh
+
+        # the column count that gives the biggest workspaces
+        cols = max(range(1, min(n, MAX_COLS) + 1), key=lambda c: (round(fit(c)[0]), -c))
+        rows = math.ceil(n / cols)
+        bw, bh = (int(v) for v in fit(cols))
+        top = (h - (rows * bh + (rows - 1) * GAP)) / 2
+        self.boxes = {}
+        for k, wid in enumerate(self.ids):
+            r, c = divmod(k, cols)
+            in_row = min(cols, n - r * cols)
+            left = (w - (in_row * bw + (in_row - 1) * GAP)) / 2
+            self.boxes[wid] = (int(left + c * (bw + GAP)), int(top + r * (bh + GAP)), bw, bh)
+        self.win_rects = []   # (rect, client), topmost last
+        for wid, (bx, by, bw_, bh_) in self.boxes.items():
+            m = self.ws_mon[wid]
+            mw, mh = m["width"] / m["scale"], m["height"] / m["scale"]
+            sx, sy = bw_ / mw, bh_ / mh
+            for c in self.clients[wid]:
+                x = bx + (c["at"][0] - m["x"]) * sx
+                y = by + (c["at"][1] - m["y"]) * sy
+                ww, wh = c["size"][0] * sx, c["size"][1] * sy
+                # keep it inside its workspace box
+                x0, y0 = max(x, bx + 2), max(y, by + 2)
+                x1, y1 = min(x + ww, bx + bw_ - 2), min(y + wh, by + bh_ - 2)
+                if x1 - x0 > 4 and y1 - y0 > 4:
+                    self.win_rects.append(((x0, y0, x1 - x0, y1 - y0), c))
+        if os.environ.get("DS_OVERVIEW_DEBUG"):   # positions, for tests
+            with open(os.environ["DS_OVERVIEW_DEBUG"], "w") as f:
+                json.dump({"boxes": self.boxes, "windows": [[r, c["address"]] for r, c in self.win_rects]}, f)
+
+    def hit(self, x, y):
+        for (rx, ry, rw, rh), c in reversed(self.win_rects):
+            if rx <= x < rx + rw and ry <= y < ry + rh:
+                return ("win", c)
+        for wid, (bx, by, bw, bh) in self.boxes.items():
+            if bx <= x < bx + bw and by <= y < by + bh:
+                return ("ws", wid)
+        return None
+
+    # -- drawing ----------------------------------------------------------
+    def text(self, cr, s, x, y, size, colour, width=None, bold=False):
+        layout = PangoCairo.create_layout(cr)
+        desc = Pango.FontDescription.from_string("%s %s %d" % (FONT, "Bold" if bold else "", size))
+        layout.set_font_description(desc)
+        layout.set_text(s, -1)
+        if width:
+            layout.set_width(int(width * Pango.SCALE))
+            layout.set_ellipsize(Pango.EllipsizeMode.END)
+            layout.set_alignment(Pango.Alignment.CENTER)
+        cr.set_source_rgb(*colour)
+        cr.move_to(x, y)
+        PangoCairo.show_layout(cr, layout)
+        return layout.get_pixel_size()
+
+    def draw(self, _w, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.set_source(self.veil)
+        cr.paint()
+        cr.set_antialias(cairo.ANTIALIAS_NONE)
+        hover_ws = self.hover[1] if self.hover and self.hover[0] == "ws" else None
+        if self.hover and self.hover[0] == "win":
+            hover_ws = self.hover[1]["workspace"]["id"]
+        drop = self.drop_target()
+        for wid, (bx, by, bw, bh) in self.boxes.items():
+            cr.set_source_rgb(*self.box_fill)
+            cr.rectangle(bx, by, bw, bh)
+            cr.fill()
+            lit = wid == self.current or wid == hover_ws or wid == self.pick or wid == drop
+            cr.set_source_rgb(*(self.fg if lit else self.dim))
+            cr.set_line_width(2)
+            cr.rectangle(bx - 1, by - 1, bw + 2, bh + 2)
+            cr.stroke()
+            if wid == self.current:   # the double border, like the menus
+                cr.rectangle(bx - 6, by - 6, bw + 12, bh + 12)
+                cr.stroke()
+            if wid == self.pick and wid != self.current or wid == drop:
+                cr.set_dash([4, 4])
+                cr.rectangle(bx - 6, by - 6, bw + 12, bh + 12)
+                cr.stroke()
+                cr.set_dash([])
+        for (rx, ry, rw, rh), c in self.win_rects:
+            if self.dragging is c:
+                continue
+            self.draw_window(cr, rx, ry, rw, rh, c)
+        for wid, (bx, by, bw, bh) in self.boxes.items():   # numbers on top
+            label = str(wid)
+            lw = 10 * len(label) + 12
+            cr.set_source_rgb(*(self.fg if wid == self.current else self.bg))
+            cr.rectangle(bx, by, lw, 22)
+            cr.fill()
+            if wid != self.current:
+                cr.set_source_rgb(*self.dim)
+                cr.set_line_width(1)
+                cr.rectangle(bx + 0.5, by + 0.5, lw - 1, 21)
+                cr.stroke()
+            self.text(cr, label, bx + 6, by + 1, 13, self.bg if wid == self.current else self.fg, bold=True)
+        if self.dragging is not None:
+            rect = next(r for r, c in self.win_rects if c is self.dragging)
+            x, y = self.drag_at
+            self.draw_window(cr, x - rect[2] / 2, y - rect[3] / 2, rect[2], rect[3], self.dragging, ghost=True)
+
+    def draw_window(self, cr, x, y, w, h, c, ghost=False):
+        x, y, w, h = int(x), int(y), int(w), int(h)
+        hovered = self.hover and self.hover[0] == "win" and self.hover[1] is c
+        cr.set_source_rgb(*(self.bg if ghost else self.win_fill))
+        cr.rectangle(x, y, w, h)
+        cr.fill()
+        cr.set_source_rgb(*(self.fg if hovered or ghost or c["address"] == self.focused else self.dim))
+        cr.set_line_width(2 if hovered or ghost else 1)
+        off = 1 if hovered or ghost else 0.5
+        cr.rectangle(x + off, y + off, w - 2 * off, h - 2 * off)
+        cr.stroke()
+        size = min(48, w * 0.5, h * 0.45)
+        label_h = 16 if h > 60 and w > 50 else 0
+        icon = self.icons.get(c.get("class", ""), size) if size >= 12 else None
+        if icon is not None:
+            iw = icon.get_width()
+            cr.set_source_surface(icon, x + (w - iw) // 2 // CELL * CELL,
+                                  y + (h - iw - label_h) // 2 // CELL * CELL)
+            cr.paint()
+            if label_h:
+                self.text(cr, c.get("title") or c.get("class", ""), x + 4, y + (h + iw - label_h) // 2 + 4,
+                          9, self.fg, w - 8)
+        elif h > 20:
+            name = c.get("title") or c.get("class") or "?"
+            self.text(cr, name, x + 4, y + h / 2 - 8, 10, self.fg, w - 8)
+
+    # -- input ------------------------------------------------------------
+    def drop_target(self):
+        if self.dragging is None:
+            return None
+        h = self.hit(*self.drag_at)
+        if h is None:
+            return None
+        wid = h[1] if h[0] == "ws" else h[1]["workspace"]["id"]
+        return wid if wid != self.dragging["workspace"]["id"] else None
+
+    def on_motion(self, _w, ev):
+        if self.press and self.press[2] and self.press[2][0] == "win" and self.dragging is None:
+            if abs(ev.x - self.press[0]) + abs(ev.y - self.press[1]) > DRAG:
+                self.dragging = self.press[2][1]
+        if self.dragging is not None:
+            self.drag_at = (ev.x, ev.y)
+            self.area.queue_draw()
+            return
+        h = self.hit(ev.x, ev.y)
+        if h != self.hover:
+            self.hover = h
+            self.area.queue_draw()
+
+    def on_press(self, _w, ev):
+        if ev.type != Gdk.EventType.BUTTON_PRESS:
+            return
+        self.press = (ev.x, ev.y, self.hit(ev.x, ev.y), ev.button)
+
+    def on_release(self, _w, ev):
+        press, self.press = self.press, None
+        if self.dragging is not None:
+            c, self.dragging = self.dragging, None
+            target = self.drop_target_at(ev.x, ev.y, c)
+            if target:
+                dispatch("hl.dsp.window.move({ workspace = '%d', follow = false, window = 'address:%s' })"
+                         % (target, c["address"]))
+                GLib.timeout_add(120, self.reload)
+            self.area.queue_draw()
+            return
+        if press is None:
+            return
+        h = press[2]
+        if h is None:
+            if press[3] == 1:
+                self.quit()   # click outside the workspaces
+            return
+        if h[0] == "win" and press[3] == 2:
+            dispatch("hl.dsp.window.close({ window = 'address:%s' })" % h[1]["address"])
+            GLib.timeout_add(200, self.reload)
+            return
+        if press[3] != 1:
+            return
+        if h[0] == "win":
+            self.go_window(h[1])
+        else:
+            self.go(h[1])
+
+    def drop_target_at(self, x, y, c):
+        h = self.hit(x, y)
+        if h is None:
+            return None
+        wid = h[1] if h[0] == "ws" else h[1]["workspace"]["id"]
+        return wid if wid != c["workspace"]["id"] else None
+
+    def reload(self):
+        self.load()
+        self.area.queue_draw()
+        return False
+
+    def on_key(self, _w, ev):
+        key = Gdk.keyval_name(ev.keyval) or ""
+        if key in ("Escape", "Super_L", "Super_R", "q"):
+            self.quit()
+        elif key in ("Return", "KP_Enter", "space"):
+            self.go(self.pick or self.current)
+        elif key.isdigit():
+            wid = 10 if key == "0" else int(key)
+            if wid in self.boxes:
+                self.go(wid)
+        elif key in ("Left", "Right", "Up", "Down", "Tab", "ISO_Left_Tab", "h", "j", "k", "l"):
+            self.move_pick(key)
+        return True
+
+    def move_pick(self, key):
+        ids = self.ids
+        i = ids.index(self.pick) if self.pick in ids else 0
+        if key in ("Right", "Tab", "l"):
+            i = (i + 1) % len(ids)
+        elif key in ("Left", "ISO_Left_Tab", "h"):
+            i = (i - 1) % len(ids)
+        else:   # up/down: the nearest box in the next row
+            bx, by, bw, bh = self.boxes[ids[i]]
+            cx = bx + bw / 2
+            down = key in ("Down", "j")
+            rows = [w for w in ids if (self.boxes[w][1] > by if down else self.boxes[w][1] < by)]
+            if rows:
+                ny = min(self.boxes[w][1] for w in rows) if down else max(self.boxes[w][1] for w in rows)
+                row = [w for w in rows if self.boxes[w][1] == ny]
+                i = ids.index(min(row, key=lambda w: abs(self.boxes[w][0] + self.boxes[w][2] / 2 - cx)))
+        self.pick = ids[i]
+        self.area.queue_draw()
+
+    def go(self, wid):
+        if wid != self.current:
+            dispatch('hl.dsp.focus({ workspace = "%d" })' % wid)
+        self.quit()
+
+    def go_window(self, c):
+        dispatch("hl.dsp.focus({ window = 'address:%s' })" % c["address"])
+        self.quit()
+
+    def quit(self, *_):
+        Gtk.main_quit()
+        return False
+
+
+def main():
+    lock = open(LOCK, "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        # already open: close that one (a second Super+Tab toggles)
+        try:
+            lock.seek(0)
+            os.kill(int(lock.read().strip()), signal.SIGTERM)
+        except (ValueError, OSError):
+            pass
+        return
+    lock.seek(0)
+    lock.truncate()
+    lock.write(str(os.getpid()))
+    lock.flush()
+    win = Overview()
+    win.connect("destroy", Gtk.main_quit)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
+        signal.signal(sig, lambda *_: GLib.idle_add(win.quit))
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

@@ -66,6 +66,18 @@ def restore():
     os.remove(STATE)
 
 
+def lock_config():
+    """The taller lock box (with what's playing) when something is playing now.
+    hyprlock can't resize a box while locked, so this is decided as it locks."""
+    conf = os.path.expanduser("~/.config/hypr/hyprlock-media.conf")
+    try:
+        playing = subprocess.run([os.path.expanduser("~/.config/hypr/scripts/lock-media")],
+                                 capture_output=True, text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        playing = ""
+    return ["--config", conf] if playing and os.path.exists(conf) else []
+
+
 def lock():
     if subprocess.run(["pidof", "hyprlock"], capture_output=True).returncode == 0:
         return 0
@@ -80,7 +92,7 @@ def lock():
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(s, on_signal)
 
-    proc = subprocess.Popen(["hyprlock"])
+    proc = subprocess.Popen(["hyprlock", *lock_config()])
     set_props({a: dict({p: "0" for p in PROPS}, opaque="0") for a in saved})
     proc.wait()
     restore()

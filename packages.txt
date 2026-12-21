@@ -57,6 +57,12 @@ base-devel
 # runs on ImageMagick 7
 imagemagick
 
+# bar: package update count (checkupdates; scripts/updates falls back to fakeroot)
+pacman-contrib
+
+# power profiles (quick settings, settings window, bar)
+power-profiles-daemon
+
 # system menu (bottom-right corner) and tray
 network-manager-applet
 nm-connection-editor

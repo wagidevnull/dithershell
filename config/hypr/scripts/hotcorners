@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hot corners for Hyprland: rest the pointer in a screen corner to run a command.
-The middle of the top edge works the same way and opens the now playing panel
-(scripts/media-panel), which closes itself once the pointer moves away.
+The middle of the top edge works the same way and opens the dashboard
+(scripts/dashboard), which closes itself once the pointer moves away.
 
 Each corner is a tiny invisible layer-shell surface (GTK layer-shell), so nothing
 polls the cursor. It sits on the "overlay" layer so the bar can never cover it
@@ -31,12 +31,12 @@ SCRIPTS = os.path.expanduser("~/.config/hypr/scripts")
 CORNERS = {
     "top-right": f"pkill -u $(id -u) -x rofi || {SCRIPTS}/settings-menu",
     "bottom-right": f"pkill -u $(id -u) -x rofi || {SCRIPTS}/system-menu",
-    "top": f"{SCRIPTS}/media-panel",
+    "top": f"{SCRIPTS}/dashboard",
 }
 # triggers that aren't a corner: (width, height); "top" alone anchors to the top edge's middle
 TRIGGER_SIZE = {"top": (300, 2)}
 # triggers that open a panel (it closes itself) rather than a rofi menu: the process to watch
-PANELS = {"top": "scripts/media-panel"}
+PANELS = {"top": "scripts/dashboard"}
 # corner -> (width, height) of the area its menu covers, measured from the corner:
 # quick settings is 560 px wide, 20 px in; the system menu 320 px, above the bar
 MENU_AREA = {

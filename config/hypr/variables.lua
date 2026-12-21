@@ -137,6 +137,7 @@ return {
     kbSession                  = "CTRL + ALT + Delete",
     kbLogout                   = "SUPER + SHIFT + E",
     kbKeybinds                 = "SUPER + Slash",
+    kbOverview                 = "SUPER + Tab",
     kbShowSidebar              = "SUPER + N",
     kbClearNotifs              = "CTRL + ALT + C",
     kbShowPanels               = "SUPER + K",
