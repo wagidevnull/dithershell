@@ -30,7 +30,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 ## Getting around
 
 - Top-right corner: quick settings. Bottom-right corner: system menu. Middle of the
-  top edge: dashboard (now playing, calendar, system stats, weather).
+  top edge: dashboard (now playing, app volumes, calendar, system stats, weather).
 - Super+Tab shows every workspace. Click a window to go to it, drag it onto
   another workspace to move it there, middle-click to close it.
 - The bell on the bar lists notifications you missed. The box shows how many
@@ -41,6 +41,8 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   lock screen and the rest.
 - `/theme` and `/wallpaper` in the launcher to open those pickers, `/keys` for
   the keybind list, `/overview` for the workspaces. `=` starts a sum: `=12*7`.
+- `/timer 25` starts a 25-minute timer on the bar (`/timer` alone: a pomodoro,
+  `/timer stop` ends it). Click it to pause, right-click to stop.
 
 | Key | Does |
 | --- | --- |
@@ -71,6 +73,9 @@ textfox is installed.
 
 To switch between a light and a dark theme at sunrise and sunset, turn on
 "light and dark by time" on the settings window's theme page.
+
+The wallpaper page can also change the wallpaper on a timer (slideshow), going
+through `~/Pictures/Wallpapers` in a shuffled order.
 
 ## Where things are
 

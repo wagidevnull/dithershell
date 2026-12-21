@@ -389,6 +389,11 @@ class Panel(Gtk.Window):
             "button:hover { background: %(fg)s; color: %(bg)s; }"
             "button.flat { border-color: transparent; padding: 0 4px; min-height: 20px; }"
             "button.flat:hover { border-color: %(fg)s; }"
+            "scale trough { background: alpha(%(fg)s, 0.25); min-height: 4px; border: none; border-radius: 0; }"
+            "scale highlight { background: %(fg)s; border-radius: 0; }"
+            "scale slider { background: %(fg)s; min-width: 12px; min-height: 12px; margin: -5px;"
+            "  border: none; border-radius: 0; box-shadow: none; }"
+            ".muted { opacity: 0.4; }"
             % dict(bg=bg, fg=fg, font=FONT)).encode())
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -429,6 +434,16 @@ class Panel(Gtk.Window):
                 self.play = b
         self.media.pack_start(self.rule(), False, False, 0)
 
+        # apps playing sound: a volume slider each
+        self.apps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        outer.pack_start(self.apps, False, False, 0)
+        self.apps_list = Gtk.Grid(column_spacing=10, row_spacing=4, margin=12)
+        self.apps.pack_start(self.apps_list, False, False, 0)
+        self.apps.pack_start(self.rule(), False, False, 0)
+        self.app_rows = {}        # sink-input index -> (slider, mute button)
+        self.app_ids = None
+        self.volume_busy = {}
+
         # calendar | stats | weather
         cols = Gtk.Box(spacing=0)
         outer.pack_start(cols, False, False, 0)
@@ -463,7 +478,9 @@ class Panel(Gtk.Window):
         self.connect("scroll-event", self.on_scroll)
         self.show_all()
         self.refresh()
+        self.refresh_apps()
         GLib.timeout_add(500, self.refresh)
+        GLib.timeout_add(1000, self.refresh_apps)
         GLib.timeout_add(1000, self.refresh_stats)
         self.away = -FIRST
         GLib.timeout_add(POLL, self.watch_pointer)
@@ -567,9 +584,29 @@ class Panel(Gtk.Window):
             rows.append(("battery", True))
         if cpu_temp() is not None:
             rows.append(("temp", True))
+        # connected Bluetooth devices that report a battery (scripts/bt-battery)
+        self.bt = {}
+        try:
+            out = subprocess.run([SCRIPTS + "/bt-battery", "list"], capture_output=True, text=True,
+                                 timeout=3).stdout
+        except subprocess.SubprocessError:
+            out = ""
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3 and parts[0].isdigit():
+                key = "bt:" + parts[2]
+                self.bt[key] = (int(parts[0]), parts[1], parts[2])
+                rows.append((key, True))
         rows.append(("up", False))
         for r, (name, with_bar) in enumerate(rows):
-            self.stats_box.attach(self.label(name, "dim"), 0, r, 1, 1)
+            if name.startswith("bt:"):
+                _pct, icon, dev = self.bt[name]
+                title = Gtk.Label(label="%s %s" % (icon, dev if len(dev) <= 9 else dev[:8] + "…"), xalign=0)
+                title.get_style_context().add_class("dim")
+                title.set_tooltip_text(dev)
+                self.stats_box.attach(title, 0, r, 1, 1)
+            else:
+                self.stats_box.attach(self.label(name, "dim"), 0, r, 1, 1)
             bar = None
             if with_bar:
                 bar = Gtk.DrawingArea()
@@ -615,6 +652,8 @@ class Panel(Gtk.Window):
         if t is not None:
             self.set_stat("temp", (t - 30) / 70, "%d°C" % round(t))
         self.set_stat("up", 0, uptime())
+        for key, (pct, _icon, _dev) in self.bt.items():
+            self.set_stat(key, pct / 100, "%d%%" % pct)
         return True
 
     def draw_level(self, area, cr):
@@ -685,6 +724,86 @@ class Panel(Gtk.Window):
                                                      round(daily["temperature_2m_min"][i]))), 2, i, 1, 1)
             self.weather_box.pack_start(grid, False, False, 0)
         self.weather_box.show_all()
+
+    # -- app volumes ----------------------------------------------------------------
+    def refresh_apps(self):
+        try:
+            out = subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"], capture_output=True,
+                                 text=True, timeout=2).stdout
+            inputs = json.loads(out or "[]")
+        except (subprocess.SubprocessError, ValueError):
+            inputs = []
+        ids = [a["index"] for a in inputs]
+        if ids != self.app_ids:     # an app came or went: rebuild
+            self.app_ids = ids
+            for child in self.apps_list.get_children():
+                self.apps_list.remove(child)
+            self.app_rows = {}
+            for r, a in enumerate(inputs):
+                props = a.get("properties", {})
+                name = props.get("application.name") or props.get("application.process.binary") or "app"
+                label = self.label(name if len(name) <= 14 else name[:13] + "…", "dim")
+                label.set_size_request(120, -1)
+                label.set_tooltip_text(props.get("media.name") or name)
+                mute = Gtk.Button(label="")
+                mute.get_style_context().add_class("flat")
+                mute.connect("clicked", lambda _b, i=a["index"]: self.toggle_app_mute(i))
+                scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+                scale.set_draw_value(False)
+                scale.set_hexpand(True)
+                scale.connect("value-changed", lambda sc, i=a["index"]: self.set_app_volume(i, sc))
+                value = self.label("", xalign=1.0)
+                value.set_size_request(44, -1)
+                self.apps_list.attach(label, 0, r, 1, 1)
+                self.apps_list.attach(mute, 1, r, 1, 1)
+                self.apps_list.attach(scale, 2, r, 1, 1)
+                self.apps_list.attach(value, 3, r, 1, 1)
+                self.app_rows[a["index"]] = (scale, mute, value)
+            if inputs:
+                self.apps.show_all()
+            self.apps.set_visible(bool(inputs))
+            if not inputs:
+                self.resize(1, 1)
+        for a in inputs:
+            row = self.app_rows.get(a["index"])
+            if not row:
+                continue
+            scale, mute, value = row
+            vols = [int(v.get("value_percent", "0%").rstrip("%")) for v in a.get("volume", {}).values()] or [0]
+            vol = max(vols)
+            muted = bool(a.get("mute"))
+            mute.set_label("󰖁" if muted else "󰕾")
+            for w in (scale, value):
+                ctx = w.get_style_context()
+                (ctx.add_class if muted else ctx.remove_class)("muted")
+            value.set_text("%d%%" % vol)
+            if a["index"] not in self.volume_busy and int(scale.get_value()) != min(vol, 100):
+                scale.syncing = True
+                scale.set_value(min(vol, 100))
+                scale.syncing = False
+        return True
+
+    def set_app_volume(self, index, scale):
+        if getattr(scale, "syncing", False):
+            return
+        percent = int(scale.get_value())
+        pending = index in self.volume_busy
+        self.volume_busy[index] = percent
+        if pending:
+            return
+
+        def loop():   # one pactl call at a time, always the newest value
+            while True:
+                v = self.volume_busy[index]
+                subprocess.run(["pactl", "set-sink-input-volume", str(index), "%d%%" % v], capture_output=True)
+                if self.volume_busy.get(index) == v:
+                    del self.volume_busy[index]
+                    return
+        threading.Thread(target=loop, daemon=True).start()
+
+    def toggle_app_mute(self, index):
+        subprocess.run(["pactl", "set-sink-input-mute", str(index), "toggle"], capture_output=True)
+        self.refresh_apps()
 
     # -- now playing ------------------------------------------------------------
     def control(self, cmd):

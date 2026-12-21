@@ -197,8 +197,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false,
         "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
     },
-    "modules-right": ]] .. (bar_side and '["custom/record", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "tray", "custom/battery", "clock"]'
-                                      or '["custom/record", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "tray", "custom/btbattery", "custom/battery", "clock"]'
+                                      or '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "tray", "custom/btbattery", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
         "persistent-workspaces": { "*": ]] .. bar_ws .. [[ },
@@ -239,6 +239,23 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "signal": 9,
         "interval": 5,
         "on-click": "pkill -u $(id -u) -x rofi || ]] .. home .. [[/.config/hypr/scripts/notifications open"
+    },
+    "custom/btbattery": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/bt-battery waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "justify": "center",
+        "signal": 9,
+        "interval": 60
+    },
+    "custom/timer": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/timer waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": 1,
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/timer pause",
+        "on-click-right": "]] .. home .. [[/.config/hypr/scripts/timer stop"
     },
     "custom/updates": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/updates waybar",
@@ -348,6 +365,10 @@ window#waybar.empty #window { padding: 0; }
 #custom-nightlight.off { opacity: 0.4; }
 #custom-notifications { color: @yellow@; margin: 0 4px; padding: 0 4px; }
 #custom-updates { color: @green@; margin: 0 4px; padding: 0 4px; }
+#custom-timer { margin: 0 4px; padding: 0 6px; border-bottom: 2px solid @fg@; }
+#custom-timer.paused { opacity: 0.5; }
+#custom-btbattery { margin: 0 4px; padding: 0 4px; }
+#custom-btbattery.low { background: @red@; color: @bg@; }
 #custom-record { background: @red@; color: @bg@; margin: 0 6px; padding: 0 6px; }
 #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { padding: 0 4px; margin: 0 4px; color: @yellow@;
     /* full-size Nerd Font icons (the Mono variant squeezes them into one cell), sized like the 16 px tray icons */
@@ -377,7 +398,7 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
 #custom-battery { font-size: 12px; }
 #custom-record { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 11px; }
-#custom-notifications, #custom-updates { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }
+#custom-notifications, #custom-updates, #custom-timer, #custom-btbattery { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }
 #tray { margin: 8px 0; }
 #custom-battery, #clock { padding: 2px 0; margin: 6px 0; }
 #clock { margin-bottom: 10px; }

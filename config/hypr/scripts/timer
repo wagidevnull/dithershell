@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Timer and pomodoro, counting down on the bar.
+
+    timer 25            a 25-minute timer (also 90s, 1h, 1h30m, 10:00)
+    timer pomodoro      25 minutes work, 5 break, a 15-minute break after every fourth
+    timer pause         pause or resume (the bar icon's click)
+    timer stop          stop (right-click on the bar icon)
+    timer status        what's running
+    timer waybar        JSON for the bar's custom/timer module (hidden when nothing runs)
+
+In the launcher: /timer 25, /timer for a pomodoro, /timer stop.
+At the end: a notification and the alarm sound. A pomodoro goes on to the next part
+by itself until it's stopped. The state is kept in $XDG_RUNTIME_DIR, so a timer
+doesn't outlive the session.
+"""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+STATE = os.path.join(RUN, "dithershell-timer.json")
+LOCK = os.path.join(RUN, "dithershell-timer.lock")
+SCRIPT = os.path.realpath(__file__)
+WORK, BREAK, LONG, ROUNDS = 25 * 60, 5 * 60, 15 * 60, 4
+SOUNDS = ["/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga",
+          "/usr/share/sounds/freedesktop/stereo/complete.oga"]
+GLYPH = "<span font_family='Terminess Nerd Font' size='13.5pt'>%s</span>"
+RUNNING, PAUSED = GLYPH % "󱎫", GLYPH % "󰔛"
+
+
+def side_bar():
+    try:
+        conf = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
+        return open(os.path.join(conf, "bar-position")).read().strip() in ("left", "right")
+    except OSError:
+        return False
+
+
+def load():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save(state):
+    if state is None:
+        try:
+            os.remove(STATE)
+        except OSError:
+            pass
+    else:
+        with open(STATE + ".tmp", "w") as f:
+            json.dump(state, f)
+        os.replace(STATE + ".tmp", STATE)
+    subprocess.run(["pkill", "-u", str(os.getuid()), "-RTMIN+9", "-x", "waybar"], capture_output=True)
+
+
+def left(state):
+    if state.get("paused") is not None:
+        return state["paused"]
+    return max(0, state["end"] - time.time())
+
+
+def clock(seconds):
+    s = int(seconds + 0.999)
+    h, s = divmod(s, 3600)
+    m, s = divmod(s, 60)
+    return "%d:%02d:%02d" % (h, m, s) if h else "%d:%02d" % (m, s)
+
+
+def parse(text):
+    """Seconds for 25, 90s, 1h, 1h30m, 10:00 or 1:30:00; None if it's not a time."""
+    text = text.strip().lower().replace(" ", "")
+    if re.fullmatch(r"\d+(\.\d+)?", text):
+        return float(text) * 60
+    if re.fullmatch(r"\d+(:\d{1,2}){1,2}", text):
+        parts = [int(p) for p in text.split(":")]
+        secs = 0
+        for p in parts:
+            secs = secs * 60 + p
+        return secs if len(parts) == 3 else secs   # m:ss or h:mm:ss
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m(?:in)?)?(?:(\d+)s)?", text)
+    if m and any(m.groups()):
+        h, mi, s = (int(g or 0) for g in m.groups())
+        return h * 3600 + mi * 60 + s
+    return None
+
+
+def notify(summary, body=""):
+    subprocess.run(["notify-send", "-a", "Timer", "-u", "critical", "-t", "10000", summary, body],
+                   capture_output=True, timeout=5)
+
+
+def ring():
+    for path in SOUNDS:
+        if os.path.exists(path):
+            for player in (["pw-play", path], ["paplay", path]):
+                try:
+                    subprocess.Popen(player, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return
+                except OSError:
+                    continue
+            return
+
+
+def phase(kind, round_no):
+    """A fresh state for a pomodoro part (or a plain timer)."""
+    length = {"work": WORK, "break": BREAK, "long break": LONG}[kind]
+    return {"mode": "pomodoro", "kind": kind, "round": round_no, "length": length,
+            "end": time.time() + length, "paused": None}
+
+
+def start_runner():
+    """The process that waits for the end (one at a time). Started through Hyprland
+    when possible, so it doesn't inherit anything odd from whoever asked."""
+    cmd = SCRIPT + " run"
+    r = subprocess.run(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("%s")' % cmd], capture_output=True, text=True)
+    if r.returncode != 0 or "ok" not in r.stdout:
+        subprocess.Popen([SCRIPT, "run"], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run():
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return   # one is already waiting
+    while True:
+        state = load()
+        if state is None:
+            return
+        if state.get("paused") is not None:
+            time.sleep(1)
+            continue
+        remaining = state["end"] - time.time()
+        if remaining > 0:
+            time.sleep(min(remaining, 1))
+            continue
+        ring()
+        if state.get("mode") != "pomodoro":
+            notify("Time's up", state.get("label") or clock(state["length"]) + " timer")
+            save(None)
+            return
+        if state["kind"] == "work":
+            nxt = phase("long break" if state["round"] % ROUNDS == 0 else "break", state["round"])
+            notify("Break", "%d minutes. Round %d done." % (nxt["length"] // 60, state["round"]))
+        else:
+            nxt = phase("work", state["round"] + 1)
+            notify("Back to work", "Round %d, %d minutes." % (nxt["round"], nxt["length"] // 60))
+        save(nxt)
+
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args else "status"
+    state = load()
+    if cmd == "run":
+        run()
+    elif cmd in ("pomodoro", "pomo"):
+        save(phase("work", 1))
+        start_runner()
+    elif cmd == "stop":
+        save(None)
+    elif cmd in ("pause", "resume", "toggle"):
+        if state is None:
+            return
+        if state.get("paused") is None:
+            state["paused"] = left(state)
+        else:
+            state["end"] = time.time() + state["paused"]
+            state["paused"] = None
+        save(state)
+    elif cmd == "status":
+        if state is None:
+            print("no timer")
+        else:
+            what = state.get("kind", "timer")
+            if state.get("mode") == "pomodoro":
+                what += " (round %d)" % state["round"]
+            print("%s: %s left%s" % (what, clock(left(state)), ", paused" if state.get("paused") is not None else ""))
+    elif cmd == "waybar":
+        if state is None:
+            print('{"text": ""}')
+            return
+        paused = state.get("paused") is not None
+        word = state.get("kind", "") if state.get("mode") == "pomodoro" else ""
+        text = "%s %s%s" % (PAUSED if paused else RUNNING, (word + " ") if word else "", clock(left(state)))
+        if side_bar():   # a bar on the left or right is narrow: just the time
+            text = clock(left(state))
+        tip = ("paused, click to go on" if paused else "click to pause") + ", right-click to stop"
+        if state.get("mode") == "pomodoro":
+            tip = "pomodoro, round %d\n%s" % (state["round"], tip)
+        print(json.dumps({"text": text, "class": "paused" if paused else "running", "tooltip": tip},
+                         ensure_ascii=False))
+    else:
+        secs = parse(" ".join(args))
+        if not secs or secs <= 0:
+            sys.exit(__doc__)
+        save({"mode": "timer", "kind": "timer", "length": secs, "end": time.time() + secs, "paused": None})
+        start_runner()
+
+
+if __name__ == "__main__":
+    main()

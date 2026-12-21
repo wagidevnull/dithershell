@@ -39,6 +39,7 @@ MONITORS = HOME + "/.config/hypr/monitors.lua"
 BAR_POS = os.path.join(CONF, "bar-position")
 CLOCK12 = os.path.join(CONF, "clock-12h")
 THEME_AUTO = os.path.join(CONF, "theme-auto")  # "DAY NIGHT" themes, or missing when off
+SLIDESHOW = [5, 10, 15, 30, 60, 120, 240]   # minutes between wallpapers
 IDLE = os.path.join(CONF, "idle")   # "DIM LOCK OFF SLEEP" minutes, 0 = never (look.lua -> hypridle)
 IDLE_STEPS = [("dim the screen", "", [0, 1, 2, 3, 5, 10, 15, 30], 0),
               ("lock", "", [0, 1, 2, 3, 5, 10, 15, 20, 30, 60], 10),
@@ -535,6 +536,19 @@ class Settings(Gtk.ApplicationWindow):
         self.pal_note.set_valign(Gtk.Align.CENTER)
         mode_row.append(self.pal_note)
         page.append(mode_row)
+        show = (run(SCRIPTS + "/wallpaper-slideshow", "status") or "off").split()
+        self.switch_row(page, "slideshow", "a different wallpaper from the folder every so often",
+                        show[0] == "on", self.on_slideshow)
+        self.show_opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24, visible=show[0] == "on")
+        page.append(self.show_opts)
+        every = int(show[1]) if len(show) > 1 and show[1].isdigit() else 30
+        opts = sorted(set(SLIDESHOW + [every]))
+        self.show_menu = self.choice_row(self.show_opts, "every", "", ["%d min" % m for m in opts],
+                                         opts.index(every), lambda i, opts=opts: self.work(
+                                             lambda: run(SCRIPTS + "/wallpaper-slideshow", "on", str(opts[i]))))
+        self.show_opts_list = opts
+        self.button_row(self.show_opts, "next wallpaper",
+                        lambda *_: self.work(lambda: run(SCRIPTS + "/wallpaper-slideshow", "next")))
         self.desk_flow = self.wallpaper_grid(page, SOURCE_LINK, match=False)
 
         # look
@@ -1373,6 +1387,15 @@ class Settings(Gtk.ApplicationWindow):
                                    [SCRIPTS + "/nightlight", "status"],
                                    after=lambda ok: self.night_opts.set_visible(
                                        run(SCRIPTS + "/nightlight", "status") == "on"))
+
+    def on_slideshow(self, sw, state):
+        if state:
+            minutes = self.show_opts_list[self.show_menu.get_selected()]
+            self.work(lambda: run(SCRIPTS + "/wallpaper-slideshow", "on", str(minutes)))
+        else:
+            self.work(lambda: run(SCRIPTS + "/wallpaper-slideshow", "off"))
+        self.show_opts.set_visible(state)
+        return False
 
     def set_idle(self, step, minutes):
         self.idle[step] = minutes

@@ -1,0 +1,59 @@
+#!/bin/sh
+# Wallpaper slideshow: a different wallpaper from the wallpaper folder every N minutes,
+# recoloured to the theme when palettize is on (dithershell-wallpaper set does that).
+#   wallpaper-slideshow          run (from login); does nothing while it's switched off
+#   wallpaper-slideshow next     the next one now
+#   wallpaper-slideshow on N     every N minutes
+#   wallpaper-slideshow off
+#   wallpaper-slideshow status   prints "on N" or "off"
+# On while ~/.config/dithershell/slideshow holds the minutes (settings > wallpaper).
+# Goes through the folder in a shuffled order, so each one shows before any repeats.
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell"
+setting="$conf/slideshow"
+dir="${WALLPAPER_DIR:-$HOME/Pictures/Wallpapers}"
+run="${XDG_RUNTIME_DIR:-/tmp}"
+queue="$run/dithershell-slideshow-queue"
+lock="$run/dithershell-slideshow.lock"
+
+minutes() { m=$(head -n1 "$setting" 2>/dev/null); case "$m" in ''|*[!0-9]*|0) return 1 ;; esac; echo "$m"; }
+
+images() {
+    find "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null
+}
+
+next() {
+    current=$(readlink "$conf/wallpaper-source" 2>/dev/null)
+    # refill the queue with a fresh shuffle when it runs out
+    [ -s "$queue" ] || images | shuf > "$queue"
+    pick=$(head -n1 "$queue")
+    sed -i 1d "$queue"
+    if [ "$pick" = "$current" ]; then   # don't "change" to the same one
+        [ -s "$queue" ] || images | shuf > "$queue"
+        pick=$(head -n1 "$queue"); sed -i 1d "$queue"
+    fi
+    [ -n "$pick" ] && [ -f "$pick" ] && dithershell-wallpaper set "$pick"
+}
+
+case "${1:-run}" in
+    next) next ;;
+    on) case "$2" in ''|*[!0-9]*|0) echo "usage: wallpaper-slideshow on MINUTES" >&2; exit 2 ;; esac
+        mkdir -p "$conf"; echo "$2" > "$setting"; touch "$run/dithershell-slideshow-last" ;;
+    off) rm -f "$setting" ;;
+    status) if m=$(minutes); then echo "on $m"; else echo off; fi ;;
+    run)
+        exec 9>"$lock"
+        flock -n 9 || exit 0   # already running
+        last="$run/dithershell-slideshow-last"
+        [ -f "$last" ] || touch "$last"
+        while :; do
+            if m=$(minutes); then
+                age=$(( $(date +%s) - $(stat -c %Y "$last") ))
+                if [ "$age" -ge $((m * 60)) ]; then
+                    touch "$last"
+                    next
+                fi
+            fi
+            sleep 30
+        done ;;
+    *) echo "usage: wallpaper-slideshow [run|next|on N|off|status]" >&2; exit 2 ;;
+esac

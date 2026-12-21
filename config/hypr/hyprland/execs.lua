@@ -22,6 +22,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("/usr/lib/geoclue-2.0/demos/agent")
     hl.exec_cmd("sleep 1 && ~/.config/hypr/scripts/nightlight start") -- unless switched off
     hl.exec_cmd("~/.config/hypr/scripts/theme-auto")  -- light/dark by time, when switched on
+    hl.exec_cmd("~/.config/hypr/scripts/wallpaper-slideshow")  -- when switched on
 
     -- volume / brightness popup (hidden until a key changes one; scripts/osd)
     hl.exec_cmd("~/.config/hypr/scripts/osd-popup")

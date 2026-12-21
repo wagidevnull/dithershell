@@ -7,6 +7,7 @@
 #   /settings    the dithershell settings window
 #   /keys        keybind list
 #   /overview    workspace overview
+#   /timer N     an N-minute timer (also 90s, 1h30m); /timer alone: pomodoro; /timer stop
 #   =EXPR        calculator (scripts/calc), e.g. =12*7
 # Anything else does nothing.
 scripts="$HOME/.config/hypr/scripts"
@@ -18,5 +19,7 @@ case "$cmd" in
     /settings) setsid -f dithershell-settings >/dev/null 2>&1 ;;
     /keys) setsid -f "$scripts/keybinds" >/dev/null 2>&1 ;;
     /overview) setsid -f "$scripts/overview" >/dev/null 2>&1 ;;
+    /timer|/pomodoro) "$scripts/timer" pomodoro >/dev/null 2>&1 ;;
+    "/timer "*) "$scripts/timer" ${cmd#/timer } >/dev/null 2>&1 ;;
     =*) setsid -f "$scripts/calc" "$cmd" >/dev/null 2>&1 ;;
 esac

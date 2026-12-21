@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Battery of connected Bluetooth devices (headphones, mice, keyboards...), from BlueZ.
+
+    bt-battery waybar   JSON for the bar's custom/btbattery module: an icon and the
+                        percentage per device, hidden when none reports a battery
+    bt-battery list     one "PERCENT<tab>ICON<tab>NAME" line per device (the dashboard)
+
+Only devices that report their battery to BlueZ show up; most headphones, mice and
+keyboards do.
+"""
+import json
+import sys
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+GLYPH = "<span font_family='Terminess Nerd Font' size='13.5pt'>%s</span>"
+ICONS = [("audio-head", "󰋋"), ("audio-card", "󰓃"), ("input-mouse", "󰍽"), ("input-keyboard", "󰌌"),
+         ("input-gaming", "󰊴"), ("input-tablet", "󰓶"), ("phone", "󰏲"), ("computer", "󰟀"),
+         ("watch", "󰖉")]
+LOW = 20
+
+
+def devices():
+    """[(percent, icon, name)] for connected devices with a battery, lowest first."""
+    import os
+    if os.environ.get("BT_BATTERY_FAKE"):   # for testing: BlueZ objects from a JSON file
+        with open(os.environ["BT_BATTERY_FAKE"]) as f:
+            return from_objects(json.load(f))
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        reply = bus.call_sync("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                              None, GLib.VariantType("(a{oa{sa{sv}}})"), Gio.DBusCallFlags.NONE, 2000, None)
+    except GLib.Error:
+        return []
+    return from_objects(reply.unpack()[0])
+
+
+def from_objects(objects):
+    out = []
+    for _path, ifaces in objects.items():
+        dev, bat = ifaces.get("org.bluez.Device1"), ifaces.get("org.bluez.Battery1")
+        if not dev or not bat or not dev.get("Connected"):
+            continue
+        icon_name = dev.get("Icon", "")
+        icon = next((g for prefix, g in ICONS if icon_name.startswith(prefix)), "󰂯")
+        out.append((int(bat.get("Percentage", 0)), icon, dev.get("Alias") or dev.get("Name") or "device"))
+    return sorted(out)
+
+
+def side_bar():
+    import os
+    conf = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
+    try:
+        return open(os.path.join(conf, "bar-position")).read().strip() in ("left", "right")
+    except OSError:
+        return False
+
+
+def waybar(devs, side=False):
+    if not devs:
+        return {"text": ""}
+    if side:   # narrow: icon over percentage, one device under another
+        text = "\n".join("%s\n%d%%" % (GLYPH % icon, pct) for pct, icon, _n in devs)
+    else:
+        text = "  ".join("%s %d%%" % (GLYPH % icon, pct) for pct, icon, _n in devs)
+    tip = "\n".join("%s  %d%%" % (GLib.markup_escape_text(name), pct) for pct, _i, name in devs)
+    return {"text": text, "tooltip": tip, "class": "low" if devs[0][0] <= LOW else "ok"}
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "waybar"
+    devs = devices()
+    if cmd == "list":
+        for pct, icon, name in devs:
+            print("%d\t%s\t%s" % (pct, icon, name))
+    elif cmd == "waybar":
+        print(json.dumps(waybar(devs, side_bar()), ensure_ascii=False))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
