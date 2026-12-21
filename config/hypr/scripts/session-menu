@@ -2,6 +2,8 @@
 # Session menu (Ctrl+Alt+Delete, or system menu > session): the screen dims and a
 # framed box sits in the middle. Every action asks again, with "cancel" selected,
 # so a stray Enter or click never logs out or powers off.
+# session-menu ACTION (lock, sleep, "log out", restart, "shut down") skips straight to
+# the "really?" question (Super+Shift+E: log out).
 # Colours (@bg/@fg) come from ~/.config/rofi/config.rasi (written by look.lua).
 
 dim='
@@ -24,7 +26,11 @@ menu() { # menu <prompt> <lines> [message]: reads entries on stdin
     fi
 }
 
-choice=$(printf 'lock\nsleep\nlog out\nrestart\nshut down\n' | menu session 5) || exit 0
+if [ -n "${1:-}" ]; then
+    choice=$1
+else
+    choice=$(printf 'lock\nsleep\nlog out\nrestart\nshut down\n' | menu session 5) || exit 0
+fi
 [ -n "$choice" ] || exit 0
 
 sure=$(printf 'cancel\nyes, %s\n' "$choice" | menu "$choice" 2 "Really $choice?") || exit 0

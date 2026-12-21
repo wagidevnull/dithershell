@@ -55,6 +55,7 @@ create_bind(
 
 -- Misc
 create_bind(vars.kbSession, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/session-menu"))
+create_bind(vars.kbLogout, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/session-menu 'log out'"))
 create_bind(vars.kbShowSidebar, hl.dsp.exec_cmd("makoctl restore")) -- bring back the last notification
 create_bind(vars.kbClearNotifs, hl.dsp.exec_cmd("makoctl dismiss --all"), locked)
 create_bind(vars.kbShowPanels, hl.dsp.exec_cmd("pkill -u $(id -u) -USR1 -x waybar")) -- toggle the bar

@@ -44,6 +44,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 | Super+V / Super+Period | clipboard / emoji |
 | Print, Super+Shift+S | screenshot, region screenshot |
 | Ctrl+Alt+Delete | session menu |
+| Super+Shift+E | log out (asks first) |
 
 The rest of the bindings, and the default apps, are in `config/hypr/variables.lua`.
 
