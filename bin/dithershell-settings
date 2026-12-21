@@ -39,6 +39,7 @@ MONITORS = HOME + "/.config/hypr/monitors.lua"
 BAR_POS = os.path.join(CONF, "bar-position")
 CLOCK12 = os.path.join(CONF, "clock-12h")
 THEME_AUTO = os.path.join(CONF, "theme-auto")  # "DAY NIGHT" themes, or missing when off
+REPO_URL = "https://github.com/wagidevnull/dithershell"
 SLIDESHOW = [5, 10, 15, 30, 60, 120, 240]   # minutes between wallpapers
 IDLE = os.path.join(CONF, "idle")   # "DIM LOCK OFF SLEEP" minutes, 0 = never (look.lua -> hypridle)
 IDLE_STEPS = [("dim the screen", "", [0, 1, 2, 3, 5, 10, 15, 30], 0),
@@ -154,6 +155,9 @@ window, .ds { background: %(bg)s; color: %(fg)s; font-family: "Terminess Nerd Fo
 .ds-nav row.ds-group:hover { background: none; }
 button.ds-current { background: %(fg)s; color: %(bg)s; }
 .ds-page { padding: 28px 32px; }
+.ds-card { padding: 24px 28px; background: %(bg)s; border: 2px solid %(fg)s; box-shadow: 0 0 0 4px %(bg)s, 0 0 0 6px %(fg)s; margin: 6px; }
+.ds-mark { padding: 14px 16px; background: %(bg)s; }
+.ds-clear, .ds-clear > viewport { background: transparent; }
 .ds-heading { font-size: 22px; font-weight: bold; border-bottom: 2px solid %(fg)s; padding-bottom: 6px; margin-bottom: 4px; }
 .ds-row { padding: 10px 0; }
 .ds-sub-heading { margin-top: 14px; opacity: 0.8; border-bottom: 1px solid alpha(%(fg)s, 0.4); padding-bottom: 3px; }
@@ -643,6 +647,8 @@ class Settings(Gtk.ApplicationWindow):
             page.append(b)
         page.append(self.confirm)
 
+        self.about_page()
+
         self.nav.connect("row-selected", self.on_nav)
         self.nav.select_row(self.nav.get_row_at_index(1))
 
@@ -650,6 +656,118 @@ class Settings(Gtk.ApplicationWindow):
         esc = Gtk.EventControllerKey()
         esc.connect("key-pressed", lambda c, k, *_: (self.close(), True)[1] if k == Gdk.KEY_Escape else False)
         self.add_controller(esc)
+
+    def about_page(self):
+        # a page of its own make: the bundled sunset wallpaper behind, recoloured to the
+        # theme and drawn at its own size (scaling would smear the dither), and the text
+        # in a framed box on top so it stays readable
+        row = Gtk.ListBoxRow()
+        row.set_child(self.label("about"))
+        row.ds_page = "about"
+        self.nav.append(row)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.START,
+                       valign=Gtk.Align.START, margin_top=24, margin_start=24, margin_bottom=24)
+        page.add_css_class("ds-card")
+        page.set_size_request(360, -1)
+        page.append(self.label("about", "ds-heading"))
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=page)
+        scroll.add_css_class("ds-clear")
+        self.about_art = Gtk.DrawingArea(hexpand=True, vexpand=True)
+        self.about_art.set_draw_func(self.draw_about_art)
+        self.about_surface = None
+        over = Gtk.Overlay(child=self.about_art)
+        over.add_overlay(scroll)
+        # top right: the logo and the credit, on a plain patch so they read over the sky
+        mark = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.END,
+                       valign=Gtk.Align.START, margin_top=24, margin_end=20)
+        mark.add_css_class("ds-mark")
+        self.about_logo = DitherTitle("dithershell", self.palette[2])
+        self.about_logo.set_margin_start(0)
+        self.about_logo.set_margin_end(0)
+        mark.append(self.about_logo)
+        credit = self.label("made with \u2764\ufe0e in vancouver by wagi", "ds-note")
+        credit.set_xalign(1.0)
+        mark.append(credit)
+        over.add_overlay(mark)
+        over.set_measure_overlay(mark, False)
+        self.stack.add_named(over, "about")
+        self.load_about_art()
+        repo = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        head = run("git", "-C", repo, "log", "-1", "--format=%h  %cd", "--date=format:%d %b %Y")
+        self.item_row(page, "version", head or "not a git checkout")
+        self.update_note = self.item_row(page, "updates", "not checked", [("check", self.check_updates)])
+        self.about_repo = repo
+        self.about_theme = self.item_row(page, "theme", self.theme_name or "")
+        try:
+            hypr = json.loads(run("hyprctl", "version", "-j") or "{}")
+        except ValueError:
+            hypr = {}
+        self.item_row(page, "Hyprland", hypr.get("tag") or hypr.get("version") or "")
+        distro = ""
+        try:
+            for line in open("/etc/os-release"):
+                if line.startswith("PRETTY_NAME="):
+                    distro = line.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+        self.item_row(page, "system", "%s, kernel %s" % (distro or "Linux", os.uname().release))
+        self.sub_heading(page, "links")
+        self.item_row(page, "source", REPO_URL.replace("https://", ""),
+                      [("open", lambda: launch("xdg-open", REPO_URL))])
+        self.item_row(page, "licence", "MIT", [("read", lambda: launch("xdg-open", REPO_URL + "/blob/main/LICENSE"))])
+        self.item_row(page, "bar design", "oxwm", [("open", lambda: launch("xdg-open", "https://github.com/tonybanters/oxwm"))])
+
+    def load_about_art(self):
+        """The sunset in this theme's two colours (made once per theme, with ImageMagick)."""
+        _name, bg, fg, _dark = self.palette
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                           "share", "wallpapers", "dithershell.png")
+        out = os.path.join(HOME, ".cache", "dithershell", "about-%s-%s.png" % (bg.lstrip("#"), fg.lstrip("#")))
+
+        def make():
+            if not os.path.exists(out):
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                subprocess.run(["magick", src, "-colorspace", "gray", "-threshold", "50%",
+                                "+level-colors", "%s,%s" % (bg, fg), "-type", "TrueColor", out + ".tmp.png"],
+                               capture_output=True, timeout=30)
+                if os.path.exists(out + ".tmp.png"):
+                    os.replace(out + ".tmp.png", out)
+            return cairo.ImageSurface.create_from_png(out) if os.path.exists(out) else None
+
+        def done(surf):
+            self.about_surface = surf if isinstance(surf, cairo.ImageSurface) else None
+            self.about_art.queue_draw()
+        self.work(make, done)
+
+    def draw_about_art(self, _area, cr, w, h):
+        surf = self.about_surface
+        if surf is None:
+            return
+        iw, ih = surf.get_width(), surf.get_height()
+        # the sun sits about 72 % across and the horizon low down: keep them in view,
+        # right of the text box
+        x0 = int(min(max(iw * 0.72 - w * 0.68 - 90, 0), max(iw - w, 0)))
+        y0 = int(min(max(ih * 0.86 - h * 0.78 - 70, 0), max(ih - h, 0)))
+        cr.set_source_surface(surf, -x0, -y0)
+        cr.get_source().set_filter(cairo.FILTER_NEAREST)
+        cr.paint()
+
+    def check_updates(self):
+        note = self.update_note.get_first_child().get_last_child()
+        note.set_text("checking")
+        repo = self.about_repo
+
+        def check():
+            r = subprocess.run(["git", "-C", repo, "fetch", "-q"], capture_output=True, text=True, timeout=30)
+            if r.returncode != 0:
+                return "couldn't reach GitHub"
+            n = run("git", "-C", repo, "rev-list", "--count", "HEAD..@{u}")
+            if not n or not n.isdigit():
+                return "no upstream branch to compare with"
+            if n == "0":
+                return "up to date"
+            return "%s new on GitHub: git pull in %s" % (n, repo.replace(HOME, "~"))
+        self.work(check, lambda r: note.set_text(str(r)))
 
     def on_nav(self, _lb, row):
         if not row:
@@ -1608,6 +1726,11 @@ class Settings(Gtk.ApplicationWindow):
         self.title_art.set_colour(fg)
         self.show_colours_choice()
         self.subtitle.set_text("theme: %s" % self.theme_name)
+        if getattr(self, "about_art", None):
+            self.load_about_art()
+            self.about_logo.set_colour(fg)
+        if getattr(self, "about_theme", None):
+            self.about_theme.get_first_child().get_last_child().set_text(self.theme_name)
         self.theme_note.set_text("")
         self.fill_themes()
 
