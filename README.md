@@ -23,7 +23,8 @@ paru -S --needed $(grep -v '^#' packages-aur.txt)   # optional
 
 `install.sh` symlinks the configs into `~/.config` and the scripts into
 `~/.local/bin`. It also offers to install [palettize](https://github.com/wagidevnull/palettize), which
-recolors your wallpaper to match the theme. Log in to Hyprland afterwards, or run
+recolors your wallpaper to match the theme, and if you use SDDM, a matching login
+screen (`dithershell-sddm install`, or the switch in settings > lock screen). Log in to Hyprland afterwards, or run
 `hyprctl reload` if you're already in it. 
 
 ## Getting around
@@ -33,7 +34,8 @@ recolors your wallpaper to match the theme. Log in to Hyprland afterwards, or ru
   workspaces opens the settings
   window: theme, wallpaper, bar, Wi-Fi, Bluetooth, audio, displays, lock screen
   and the rest.
-- `/theme` and `/wallpaper` in the launcher to open those pickers.
+- `/theme` and `/wallpaper` in the launcher to open those pickers, `/keys` for
+  the keybind list.
 
 | Key | Does |
 | --- | --- |
@@ -44,6 +46,8 @@ recolors your wallpaper to match the theme. Log in to Hyprland afterwards, or ru
 | Super+V / Super+Period | clipboard / emoji |
 | Print, Super+Shift+S | screenshot, region screenshot |
 | Ctrl+Alt+Delete | session menu |
+| Super+Shift+E | log out (asks first) |
+| Super+/ | all keybinds |
 
 The rest of the bindings, and the default apps, are in `config/hypr/variables.lua`.
 
@@ -77,6 +81,12 @@ plugin in `plugin/` does that. It builds itself at login against your installed
 Hyprland (needs `base-devel`) and rebuilds after Hyprland updates. If a build
 fails, you get the stock lock screen. `dithershell-dither off` and
 `dithershell-lockfade remove` turn them off.
+
+The SDDM theme is in `share/sddm/dithershell`. SDDM can't read your home folder,
+so `dithershell-sddm sync` copies the theme colours and lock screen wallpaper to
+`/var/lib/dithershell/sddm` whenever they change. Click or scroll the session
+name under the box (or press F1) to change session. After pulling an update, run
+`dithershell-sddm install` again to copy the new theme files.
 
 ## Credits
 

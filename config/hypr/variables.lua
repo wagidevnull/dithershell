@@ -135,6 +135,8 @@ return {
     -- Misc
     kbLauncher                 = "SUPER + SUPER_L",
     kbSession                  = "CTRL + ALT + Delete",
+    kbLogout                   = "SUPER + SHIFT + E",
+    kbKeybinds                 = "SUPER + Slash",
     kbShowSidebar              = "SUPER + N",
     kbClearNotifs              = "CTRL + ALT + C",
     kbShowPanels               = "SUPER + K",

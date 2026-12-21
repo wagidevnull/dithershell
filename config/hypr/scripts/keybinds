@@ -1,0 +1,21 @@
+#!/bin/sh
+# Keybind list (Super+/, or /keys in the launcher): the screen dims and a framed box shows
+# every bind. Type to filter. The list is written by hyprland/keybinds.lua at each reload.
+list="${XDG_CACHE_HOME:-$HOME/.cache}/dithershell/keybinds"
+[ -f "$list" ] || hyprctl reload >/dev/null 2>&1
+[ -f "$list" ] || { notify-send -a Keybinds "no keybind list" "$list is missing" 2>/dev/null; exit 1; }
+
+dim='
+window { fullscreen: true; background-color: rgba(0, 0, 0, 0.6); border: 0; padding: 0; }
+mainbox { orientation: vertical; children: [ dim-top, dim-row, dim-bottom ]; border: 0; padding: 0; spacing: 0; }
+dim-top, dim-bottom { expand: true; }
+dim-row { orientation: horizontal; expand: false; children: [ dim-left, frame, dim-right ]; }
+dim-left, dim-right { expand: true; }
+frame { expand: false; width: 860px; background-color: @bg; border: 6px; border-color: @fg; padding: 3px; children: [ inner ]; }
+inner { orientation: vertical; background-color: @bg; border: 2px; border-color: @fg; padding: 12px; spacing: 10px; children: [ inputbar, listview ]; }
+listview { expand: false; fixed-height: true; scrollbar: true; }
+scrollbar { handle-color: @fg; handle-width: 4px; }
+'
+
+rofi -dmenu -i -markup-rows -no-custom -p keybinds -l 22 -theme-str "$dim" < "$list" >/dev/null
+exit 0

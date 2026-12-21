@@ -502,6 +502,10 @@ class Settings(Gtk.ApplicationWindow):
 
         page = self.page("lock", "lock screen", "wallpaper")
         self.lock_flow = self.wallpaper_grid(page, LOCK_LINK, match=True)
+        if shutil.which("sddm"):
+            self.sub_heading(page, "login screen")
+            self.switch_row(page, "dithershell login screen", "SDDM, with this theme and wallpaper",
+                            run("dithershell-sddm", "status") == "on", self.on_sddm)
 
         page = self.page("bar", "bar")
         self.button_row(page, "toggle bar", lambda *_: run("pkill", "-u", str(os.getuid()), "-USR1", "-x", "waybar"))
@@ -554,7 +558,7 @@ class Settings(Gtk.ApplicationWindow):
         self.confirm = Gtk.Box(spacing=10, margin_top=12, visible=False)
         for name, cmd in (("lock", ["loginctl", "lock-session"]),
                           ("sleep", ["systemctl", "suspend-then-hibernate"]),
-                          ("log out", ["loginctl", "terminate-session", os.environ.get("XDG_SESSION_ID", "")]),
+                          ("log out", ["dithershell-logout"]),
                           ("restart", ["systemctl", "reboot"]),
                           ("shut down", ["systemctl", "poweroff"])):
             b = Gtk.Button(label=name, halign=Gtk.Align.START, margin_top=4)
@@ -1256,6 +1260,10 @@ class Settings(Gtk.ApplicationWindow):
                 "turning on (may build the plugin first, ~30 s)"),
             after=lambda ok: self.lock_note.set_text("" if ok else "failed, see ~/.local/share/dithershell/build.log"))
 
+    def on_sddm(self, sw, state):
+        return self.switch_command(sw, ["dithershell-sddm", "install" if state else "remove"],
+                                   ["dithershell-sddm", "status"])
+
     # theme
     def fill_ring_menu(self, pals):
         """The inner ring menu: the current theme's colours (full-colour themes only)."""
@@ -1490,6 +1498,8 @@ class Settings(Gtk.ApplicationWindow):
         child.add_css_class("ds-current")
         if link == SOURCE_LINK:
             self.run_wallpaper("apply")
+        elif link == LOCK_LINK:
+            launch("dithershell-sddm", "sync")
 
     def show_colours_choice(self):
         """Fill the colour menu from the current theme; shown for full-colour themes only."""

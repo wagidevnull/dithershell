@@ -37,3 +37,13 @@ if ! command -v palettize >/dev/null 2>&1; then
         *) echo "skipped: palettize (the wallpaper page's palettize switch stays off)" ;;
     esac
 fi
+
+# login screen: only if SDDM is the display manager. Needs root, so it asks first.
+if command -v sddm >/dev/null 2>&1 && [ "$("$here/bin/dithershell-sddm" status)" = off ]; then
+    printf 'Use the dithershell login screen for SDDM? (asks for your password) [y/N] '
+    read -r ans || ans=
+    case "$ans" in
+        y|Y|yes) "$here/bin/dithershell-sddm" install || echo "sddm theme: install failed, skipped" ;;
+        *) echo "skipped: login screen (dithershell-sddm install, or settings > lock screen)" ;;
+    esac
+fi

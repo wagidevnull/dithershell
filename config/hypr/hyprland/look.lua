@@ -447,6 +447,10 @@ os.execute('l="' .. home .. '/.config/dithershell/lock-wallpaper"; [ -e "$l" ] |
 -- recoloured copy is already showing.
 os.execute('[ -f "' .. home .. '/.config/dithershell/palettize" ] && setsid -f ' .. home ..
     '/.local/bin/dithershell-wallpaper apply >/dev/null 2>&1')
+
+-- login screen (dithershell-sddm install): new theme colours and clock format for SDDM
+os.execute('[ -w /var/lib/dithershell/sddm ] && setsid -f ' .. home ..
+    '/.local/bin/dithershell-sddm sync >/dev/null 2>&1')
 write(home .. "/.config/hypr/hyprlock.conf", "# " .. header .. "\n" .. ([[
 general {
     hide_cursor = true

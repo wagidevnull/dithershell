@@ -32,6 +32,12 @@ colour_file="$conf/palettize-colour"
 SLOTS="fg blue cyan green red purple yellow lavender"  # lavender last: see "colour list"
 cache="$HOME/.cache/dithershell/wallpapers"
 theme_file="$conf/theme.lua"
+
+# the login screen shows the lock screen wallpaper (dithershell-sddm install)
+sddm_sync() {
+    [ -w /var/lib/dithershell/sddm ] && "$(dirname "$(readlink -f "$0")")/dithershell-sddm" sync >/dev/null 2>&1
+    return 0
+}
 match="match desktop wallpaper"
 
 palettize_mode() {
@@ -111,11 +117,11 @@ apply() {
 }
 
 case "$1" in
-    apply) apply; exit ;;
+    apply) apply; r=$?; sddm_sync; exit $r ;;
     set)
         [ -f "$2" ] || { echo "no such file: $2" >&2; exit 1; }
         ln -sfn "$(readlink -f "$2")" "$source_link"
-        apply; exit ;;
+        apply; r=$?; sddm_sync; exit $r ;;
     colour)
         case "$2" in
             status) colour_choice; echo ;;
@@ -181,6 +187,7 @@ if [ -n "$lock" ]; then
     elif [ -f "$dir/$choice" ]; then
         ln -sfn "$dir/$choice" "$conf/lock-wallpaper"
     fi
+    sddm_sync
     exit 0   # hyprlock reads it at the next lock
 fi
 
