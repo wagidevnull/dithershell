@@ -197,8 +197,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false,
         "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
     },
-    "modules-right": ]] .. (bar_side and '["custom/caffeine", "custom/dnd", "tray", "custom/battery", "clock"]'
-                                      or '["custom/caffeine", "custom/dnd", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/caffeine", "custom/dnd", "custom/nightlight", "tray", "custom/battery", "clock"]'
+                                      or '["custom/caffeine", "custom/dnd", "custom/nightlight", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
         "persistent-workspaces": { "*": ]] .. bar_ws .. [[ },
@@ -223,6 +223,14 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "signal": 9,
         "interval": 30,
         "on-click": "]] .. home .. [[/.config/hypr/scripts/caffeine toggle"
+    },
+    "custom/nightlight": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/nightlight waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": 60,
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/nightlight toggle"
     },
     "custom/dnd": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/dnd waybar",
@@ -297,7 +305,8 @@ tooltip label { color: @fg@; }
 #window { padding: 0 6px; }
 window#waybar.empty #window { padding: 0; }
 
-#custom-caffeine, #custom-dnd { padding: 0 4px; margin: 0 4px; color: @yellow@;
+#custom-nightlight.off { opacity: 0.4; }
+#custom-caffeine, #custom-dnd, #custom-nightlight { padding: 0 4px; margin: 0 4px; color: @yellow@;
     /* full-size Nerd Font icons (the Mono variant squeezes them into one cell), sized like the 16 px tray icons */
     font-family: "Terminess Nerd Font"; font-size: 18px; }
 #tray { margin: 0 8px; }
@@ -320,9 +329,9 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 #image.start { padding: 8px 0 6px; margin: 0; }
 /* custom blocks are only as wide as their text and sit at the left: make them as
    wide as the bar, and their "align": 0.5 centres the text */
-#custom-layout, #custom-caffeine, #custom-dnd, #custom-battery { min-width: 44px; padding-left: 0; padding-right: 0; }
+#custom-layout, #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-battery { min-width: 44px; padding-left: 0; padding-right: 0; }
 /* the icon font's characters have extra room on the left: 5 px on the right evens it */
-#custom-caffeine, #custom-dnd { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
+#custom-caffeine, #custom-dnd, #custom-nightlight { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
 #custom-battery { font-size: 12px; }
 #tray { margin: 8px 0; }
 #custom-battery, #clock { padding: 2px 0; margin: 6px 0; }

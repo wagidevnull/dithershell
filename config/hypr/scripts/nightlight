@@ -9,6 +9,7 @@
 #                         always: warm all the time
 #   nightlight status     prints on/off
 #   nightlight get        prints "on|off TEMP MODE"
+#   nightlight waybar     JSON for the bar's custom/nightlight module
 conf="$HOME/.config/dithershell"
 off_flag="$conf/off-nightlight"
 temp_file="$conf/nightlight-temp"
@@ -22,6 +23,8 @@ temp() {
 }
 mode() { [ "$(head -n1 "$mode_file" 2>/dev/null)" = always ] && echo always || echo auto; }
 running() { pgrep -u "$(id -u)" -x gammastep >/dev/null; }
+when() { [ "$(mode)" = always ] && echo "all the time" || echo "sunset to sunrise"; }
+bar() { pkill -u "$(id -u)" -RTMIN+9 -x waybar; }   # the bar re-reads its toggle icons
 
 stop() {
     pkill -u "$(id -u)" -x gammastep
@@ -45,12 +48,14 @@ start() {
 on() {
     rm -f "$off_flag"
     start
-    notify-send -a "Night light" "Night light on" "$(temp) K, $( [ "$(mode)" = always ] && echo "all the time" || echo "sunset to sunrise")" 2>/dev/null
+    bar
+    notify-send -a "Night light" "Night light on" "$(temp) K, $(when)" 2>/dev/null
 }
 
 off() {
     mkdir -p "$conf"; : > "$off_flag"
     stop
+    bar
     notify-send -a "Night light" "Night light off" 2>/dev/null
 }
 
@@ -62,12 +67,18 @@ case "${1:-toggle}" in
     temp)
         case "$2" in ''|*[!0-9]*) echo "usage: nightlight temp KELVIN" >&2; exit 2 ;; esac
         mkdir -p "$conf"; echo "$2" > "$temp_file"
-        [ -e "$off_flag" ] || start ;;
+        [ -e "$off_flag" ] || start; bar ;;
     mode)
         case "$2" in auto|always) ;; *) echo "usage: nightlight mode auto|always" >&2; exit 2 ;; esac
         mkdir -p "$conf"; echo "$2" > "$mode_file"
-        [ -e "$off_flag" ] || start ;;
+        [ -e "$off_flag" ] || start; bar ;;
     status) [ -e "$off_flag" ] && echo off || echo on ;;
+    waybar)
+        if [ -e "$off_flag" ]; then
+            printf '{"text": "󰖔", "class": "off", "tooltip": "Night light off (click to turn on)"}\n'
+        else
+            printf '{"text": "󰖔", "class": "on", "tooltip": "Night light: %s K, %s (click to turn off)"}\n' "$(temp)" "$(when)"
+        fi ;;
     get) echo "$( [ -e "$off_flag" ] && echo off || echo on) $(temp) $(mode)" ;;
-    *) echo "usage: nightlight [toggle|on|off|start|temp K|mode auto|always|status|get]" >&2; exit 2 ;;
+    *) echo "usage: nightlight [toggle|on|off|start|temp K|mode auto|always|status|get|waybar]" >&2; exit 2 ;;
 esac
