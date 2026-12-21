@@ -1,0 +1,13 @@
+#!/bin/sh
+# Show the volume / brightness popup (scripts/osd-popup) after a key changed it.
+#   osd volume | mic | brightness
+# Hands the change to the running popup through its FIFO, or starts it.
+fifo="${XDG_RUNTIME_DIR:-/tmp}/dithershell-osd"
+case "$1" in volume|mic|brightness) ;; *) echo "usage: osd volume|mic|brightness" >&2; exit 2 ;; esac
+if [ -p "$fifo" ] && pgrep -u "$(id -u)" -f 'scripts/osd-popup' >/dev/null; then
+    # the popup holds the FIFO open, so this doesn't block; timeout in case it just died
+    timeout 1 sh -c 'printf "%s\n" "$1" > "$2"' sh "$1" "$fifo" && exit 0
+fi
+# not running: start it through Hyprland (clean signal mask), showing this change
+hyprctl dispatch "hl.dsp.exec_cmd(\"$HOME/.config/hypr/scripts/osd-popup $1\")" >/dev/null 2>&1 ||
+    setsid -f "$HOME/.config/hypr/scripts/osd-popup" "$1" >/dev/null 2>&1

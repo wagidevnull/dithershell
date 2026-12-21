@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""The volume / brightness popup: a framed box above the bar with an icon, a dithered
+level bar and the percentage. Runs from login and stays hidden; scripts/osd tells it
+what changed (through a FIFO), and it shows the new level for SHOW ms. Clicks go
+through it. Hiding it lets the layer fade dither it out.
+
+    osd-popup [volume|mic|brightness]    (scripts/osd starts it if it isn't running)
+"""
+import os
+import re
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+import cairo  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+FIFO = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-osd")
+SHOW = 1500          # ms on screen after the last change
+W, H = 320, 52       # box size
+CELL = 2             # px per dither cell, as in the rest of dithershell
+FONT = "Terminess Nerd Font"
+
+
+def theme():
+    out = subprocess.run(
+        ["lua", "-e", 'local c = dofile(os.getenv("T")).colors print(c.bg) print(c.fg)'],
+        capture_output=True, text=True, env={**os.environ, "T": CONF + "/theme.lua"}).stdout.split()
+    return out[:2] if len(out) >= 2 else ["#1b2230", "#d8ceb3"]
+
+
+def rgb(hexstr):
+    return tuple(int(hexstr[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def bar_position():
+    try:
+        v = open(CONF + "/bar-position").read().strip()
+    except OSError:
+        v = ""
+    return v if v in ("top", "left", "right") else "bottom"
+
+
+def bayer(x, y):
+    x, y = x & 7, y & 7
+    a = x ^ y
+    v = ((a & 1) << 5) | ((x & 1) << 4) | ((a & 2) << 2) | ((x & 2) << 1) | ((a & 4) >> 1) | ((x & 4) >> 2)
+    return (v + 0.5) / 64.0
+
+
+def read(kind):
+    """(icon, level 0-1+, muted) for volume, mic or brightness."""
+    if kind in ("volume", "mic"):
+        target = "@DEFAULT_AUDIO_SINK@" if kind == "volume" else "@DEFAULT_AUDIO_SOURCE@"
+        out = subprocess.run(["wpctl", "get-volume", target], capture_output=True, text=True).stdout
+        m = re.search(r"([\d.]+)", out)
+        level = float(m.group(1)) if m else 0.0
+        muted = "MUTED" in out
+        if kind == "mic":
+            return ("󰍭" if muted else "󰍬"), level, muted
+        icon = "󰖁" if muted or level == 0 else ("󰖀" if level < 0.5 else "󰕾")
+        return icon, level, muted
+    out = subprocess.run(["brightnessctl", "-m"], capture_output=True, text=True).stdout
+    m = re.search(r",(\d+)%", out)
+    return "󰃠", (int(m.group(1)) / 100 if m else 0.0), False
+
+
+class Osd(Gtk.Window):
+    def __init__(self):
+        super().__init__()
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "osd")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.BOTTOM, True)
+        self.set_size_request(W, H)
+        self.area = Gtk.DrawingArea()
+        self.area.connect("draw", self.draw)
+        self.add(self.area)
+        self.connect("realize", lambda *_: self.get_window().input_shape_combine_region(cairo.Region(), 0, 0))
+        self.state = ("", 0.0, False)
+        self.hide_timer = None
+
+        if os.path.exists(FIFO) and not stat_is_fifo(FIFO):
+            os.remove(FIFO)
+        if not os.path.exists(FIFO):
+            os.mkfifo(FIFO, 0o600)
+        # read+write, so the FIFO never reports end-of-file between writers
+        self.fd = os.open(FIFO, os.O_RDWR | os.O_NONBLOCK)
+        GLib.io_add_watch(self.fd, GLib.PRIORITY_DEFAULT, GLib.IO_IN, self.on_fifo)
+        self.buf = b""
+
+    def on_fifo(self, fd, _cond):
+        try:
+            self.buf += os.read(fd, 4096)
+        except BlockingIOError:
+            return True
+        *lines, self.buf = self.buf.split(b"\n")
+        if lines:
+            self.show_kind(lines[-1].decode(errors="ignore").strip())
+        return True
+
+    def show_kind(self, kind):
+        if kind not in ("volume", "mic", "brightness"):
+            return
+        self.state = read(kind)
+        self.bg, self.fg = (rgb(c) for c in theme())
+        # above the bar when it's at the bottom, else near the bottom edge
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 90 if bar_position() == "bottom" else 60)
+        self.area.queue_draw()
+        self.show_all()
+        if self.hide_timer:
+            GLib.source_remove(self.hide_timer)
+        self.hide_timer = GLib.timeout_add(SHOW, self.done)
+
+    def done(self):
+        self.hide_timer = None
+        self.hide()
+        return False
+
+    def draw(self, _area, cr):
+        icon, level, muted = self.state
+        cr.set_source_rgb(*self.bg)
+        cr.paint()
+        cr.set_source_rgb(*self.fg)
+        cr.set_line_width(2)
+        cr.rectangle(1, 1, W - 2, H - 2)
+        cr.stroke()
+
+        cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(24)
+        ext = cr.text_extents(icon)
+        cr.move_to(16 - ext.x_bearing, H / 2 - ext.y_bearing - ext.height / 2)
+        cr.show_text(icon)
+
+        pct = "%d%%" % round(level * 100)
+        cr.set_font_size(15)
+        ext = cr.text_extents("100%")
+        tx = W - 16 - ext.x_advance
+        ext2 = cr.text_extents(pct)
+        cr.move_to(W - 16 - ext2.x_advance, H / 2 + 5)
+        cr.show_text(pct)
+
+        # level bar: filled cells solid (half-dithered when muted), the rest a faint dither
+        x0, x1, y0, bh = 56, int(tx) - 12, H // 2 - 6, 12
+        cols, rows = (x1 - x0) // CELL, bh // CELL
+        filled = round(cols * min(level, 1.0))
+        for cy in range(rows):
+            for cx in range(cols):
+                if cx < filled:
+                    on = not muted or bayer(cx, cy) < 0.5
+                else:
+                    on = bayer(cx, cy) < 0.12
+                if on:
+                    cr.rectangle(x0 + cx * CELL, y0 + cy * CELL, CELL, CELL)
+        cr.fill()
+        return True
+
+
+def stat_is_fifo(path):
+    import stat
+    return stat.S_ISFIFO(os.stat(path).st_mode)
+
+
+if __name__ == "__main__":
+    osd = Osd()
+    if len(sys.argv) > 1:
+        osd.show_kind(sys.argv[1])
+    Gtk.main()

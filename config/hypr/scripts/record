@@ -3,8 +3,20 @@
 #   record        whole screen
 #   record -s     with desktop sound
 #   record -r     drag a region with slurp
-if pgrep -u $(id -u) -x gpu-screen-recorder >/dev/null; then
-    pkill -u $(id -u) -INT -x gpu-screen-recorder
+#   record waybar JSON for the bar's custom/record module: "● REC m:ss" while recording
+bar() { (sleep "${1:-0}"; pkill -u $(id -u) -RTMIN+9 -x waybar) >/dev/null 2>&1 & }
+
+if [ "$1" = waybar ]; then
+    pid=$(pgrep -u $(id -u) -o -f '^gpu-screen-recorder ') || { printf '{"text": ""}\n'; exit 0; }
+    s=$(ps -o etimes= -p "$pid" | tr -d ' ')
+    printf '{"text": "● REC %d:%02d", "class": "on", "tooltip": "Recording (click to stop and save)"}\n' \
+        $((s / 60)) $((s % 60))
+    exit 0
+fi
+
+if pgrep -u $(id -u) -f '^gpu-screen-recorder ' >/dev/null; then
+    pkill -u $(id -u) -INT -f '^gpu-screen-recorder '
+    bar 0.5
     notify-send -a Recorder "Recording saved" "~/Videos/Recordings"
     exit 0
 fi
@@ -18,6 +30,7 @@ for a; do
         -r) geom=$(slurp -f '%wx%h+%x+%y') || exit 0; target="-w region -region $geom" ;;
     esac
 done
-notify-send -a Recorder "Recording" "same key again to stop"
+notify-send -a Recorder "Recording" "same key again, or the bar's REC, to stop"
+bar 0.5
 # shellcheck disable=SC2086
 exec gpu-screen-recorder $target -f 60 $sound -o "$out"

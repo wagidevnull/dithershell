@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Missed notifications: the bar's bell and the list it opens.
+
+    notifications waybar   JSON for the bar's custom/notifications module: a bell and a
+                           count while there are notifications you haven't looked at
+    notifications open     list them in rofi, newest first (marks them all as seen)
+
+"Missed" means in mako's history (they timed out or were closed) and newer than the
+last time the list was opened. dithershell's own feedback (caffeine, night light,
+recording...) doesn't count. mako keeps the last 50 (max-history in theme.lua);
+its ids start again when mako restarts, so the seen mark is tied to mako's pid.
+"""
+import json
+import os
+import subprocess
+import sys
+
+RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+SEEN = os.path.join(RUNTIME, "dithershell-notifications-seen")   # "MAKO_PID LAST_ID"
+CONF = os.path.expanduser("~/.config/dithershell")
+OWN = {"Caffeine", "Do not disturb", "Night light", "Recorder", "Wallpaper", "dithershell"}
+# where the list opens, by bar position: rofi location, x offset, y offset
+PLACE = {"bottom": ("5", "-20", "-50"), "top": ("3", "-20", "50"),
+         "left": ("7", "64", "-20"), "right": ("5", "-64", "-20")}
+
+
+def mako_pid():
+    out = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "mako"], capture_output=True, text=True).stdout
+    return out.split()[0] if out.split() else ""
+
+
+def history():
+    try:
+        out = subprocess.run(["makoctl", "history", "-j"], capture_output=True, text=True, timeout=2).stdout
+        items = json.loads(out or "[]")
+    except (subprocess.SubprocessError, ValueError):
+        return []
+    return [n for n in items if isinstance(n, dict) and n.get("app_name") not in OWN]
+
+
+def seen_id():
+    try:
+        pid, last = open(SEEN).read().split()
+        return int(last) if pid == mako_pid() else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def missed():
+    last = seen_id()
+    return [n for n in history() if n.get("id", 0) > last]
+
+
+def waybar():
+    n = len(missed())
+    if n:
+        word = "notification" if n == 1 else "notifications"
+        print(json.dumps({"text": f"<span font_family='Terminess Nerd Font' size='13.5pt'>󰂚</span> {n}", "class": "on", "tooltip": f"{n} missed {word} (click to see)"}))
+    else:
+        print(json.dumps({"text": ""}))
+
+
+def one_line(text, limit):
+    text = " ".join((text or "").split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def bar_position():
+    try:
+        v = open(os.path.join(CONF, "bar-position")).read().strip()
+    except OSError:
+        v = ""
+    return v if v in PLACE else "bottom"
+
+
+def open_list():
+    items = history()
+    new = {n.get("id") for n in missed()}
+    # mark everything as seen, and hide the bell now rather than at the next refresh
+    pid = mako_pid()
+    if pid and items:
+        with open(SEEN, "w") as f:
+            f.write(f"{pid} {max(n.get('id', 0) for n in items)}\n")
+    subprocess.run(["pkill", "-u", str(os.getuid()), "-RTMIN+9", "-x", "waybar"])
+    if not items:
+        rows = ["no notifications"]
+    else:
+        items.sort(key=lambda n: n.get("id", 0), reverse=True)
+        rows = []
+        for n in items:
+            head = one_line(f"{n.get('app_name') or ''}: {n.get('summary') or ''}", 60)
+            body = one_line(n.get("body"), 70)
+            rows.append(("● " if n.get("id") in new else "  ") + head + (f"  {body}" if body else ""))
+    loc, x, y = PLACE[bar_position()]
+    subprocess.run(["rofi", "-dmenu", "-i", "-no-custom", "-p", "notifications",
+                    "-l", str(min(len(rows), 12)), "-location", loc, "-xoffset", x, "-yoffset", y,
+                    "-theme-str", "window { width: 640px; }"],
+                   input="\n".join(rows), text=True, stdout=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "open"
+    if cmd == "waybar":
+        waybar()
+    elif cmd == "open":
+        open_list()
+    else:
+        sys.exit(__doc__)

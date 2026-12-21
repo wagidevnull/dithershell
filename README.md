@@ -29,7 +29,9 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 
 ## Getting around
 
-- Top-right corner: quick settings. Bottom-right corner: system menu.
+- Top-right corner: quick settings. Bottom-right corner: system menu. Middle of the
+  top edge: now playing.
+- The bell on the bar lists notifications you missed.
 - `dithershell-settings`, `/settings` in the launcher, or the button left of the
   workspaces opens the settings
   window: theme, wallpaper, bar, night light, Wi-Fi, Bluetooth, audio, displays,

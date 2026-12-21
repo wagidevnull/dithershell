@@ -197,8 +197,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false,
         "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
     },
-    "modules-right": ]] .. (bar_side and '["custom/caffeine", "custom/dnd", "custom/nightlight", "tray", "custom/battery", "clock"]'
-                                      or '["custom/caffeine", "custom/dnd", "custom/nightlight", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/record", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "tray", "custom/battery", "clock"]'
+                                      or '["custom/record", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "tray", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
         "persistent-workspaces": { "*": ]] .. bar_ws .. [[ },
@@ -223,6 +223,22 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "signal": 9,
         "interval": 30,
         "on-click": "]] .. home .. [[/.config/hypr/scripts/caffeine toggle"
+    },
+    "custom/record": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/record waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": 1,
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/record"
+    },
+    "custom/notifications": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/notifications waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": 5,
+        "on-click": "pkill -u $(id -u) -x rofi || ]] .. home .. [[/.config/hypr/scripts/notifications open"
     },
     "custom/nightlight": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/nightlight waybar",
@@ -306,6 +322,8 @@ tooltip label { color: @fg@; }
 window#waybar.empty #window { padding: 0; }
 
 #custom-nightlight.off { opacity: 0.4; }
+#custom-notifications { color: @yellow@; margin: 0 4px; padding: 0 4px; }
+#custom-record { background: @red@; color: @bg@; margin: 0 6px; padding: 0 6px; }
 #custom-caffeine, #custom-dnd, #custom-nightlight { padding: 0 4px; margin: 0 4px; color: @yellow@;
     /* full-size Nerd Font icons (the Mono variant squeezes them into one cell), sized like the 16 px tray icons */
     font-family: "Terminess Nerd Font"; font-size: 18px; }
@@ -333,6 +351,8 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 /* the icon font's characters have extra room on the left: 5 px on the right evens it */
 #custom-caffeine, #custom-dnd, #custom-nightlight { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
 #custom-battery { font-size: 12px; }
+#custom-record { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 11px; }
+#custom-notifications { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }
 #tray { margin: 8px 0; }
 #custom-battery, #clock { padding: 2px 0; margin: 6px 0; }
 #clock { margin-bottom: 10px; }

@@ -211,6 +211,7 @@ function M.apply()
             "max-icon-size=64",
             "anchor=top-right",
             "default-timeout=5000",
+            "max-history=50",           -- the bar's bell lists missed ones (scripts/notifications)
             "",
             "[urgency=high]",
             "border-color=" .. colors.red,
