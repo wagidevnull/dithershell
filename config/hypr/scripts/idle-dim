@@ -1,0 +1,13 @@
+#!/bin/sh
+# Dim the screen while idle (hypridle), and put it back.
+#   idle-dim        down to a third of the current brightness (remembered)
+#   idle-dim undo   back to what it was
+# Does nothing without a backlight (most desktops).
+command -v brightnessctl >/dev/null 2>&1 || exit 0
+brightnessctl -l -c backlight 2>/dev/null | grep -q . || exit 0
+if [ "$1" = undo ]; then
+    brightnessctl -q -r >/dev/null
+else
+    cur=$(brightnessctl -m | cut -d, -f4 | tr -d %)
+    brightnessctl -q -s set "$(( ${cur:-30} / 3 + 1 ))%"
+fi

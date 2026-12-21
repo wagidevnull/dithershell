@@ -78,7 +78,8 @@ To switch between a light and a dark theme at sunrise and sunset, turn on
   `user.example.lua` to start; git ignores it)
 - `~/.config/hypr/monitors.lua`: monitor layout, per machine
 - `~/.config/kitty/local.conf`: kitty overrides, per machine
-- `~/.config/dithershell/`: what the settings window saves
+- `~/.config/dithershell/`: what the settings window saves (idle times too:
+  dim, lock, screen off and sleep are on its idle page)
 - `~/.config/dithershell/location`: `LAT LON`, if you'd rather set it than have
   geoclue find it (light/dark switching and weather use it)
 

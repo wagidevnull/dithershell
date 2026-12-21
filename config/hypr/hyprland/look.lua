@@ -657,18 +657,36 @@ write(home .. "/.config/hypr/hyprlock.conf", lock_conf(false))
 write(home .. "/.config/hypr/hyprlock-media.conf", lock_conf(true))
 
 -- dithershell-lock runs hyprlock and builds the windows back in on unlock
-write(home .. "/.config/hypr/hypridle.conf", "# Written by ~/.config/hypr/hyprland/look.lua. Edits are overwritten.\n" .. [[
+-- idle steps, minutes (0 = never), from ~/.config/dithershell/idle ("DIM LOCK OFF SLEEP",
+-- set in the settings window's idle page)
+local idle = {}
+for n in (read_first(home .. "/.config/dithershell/idle") or ""):gmatch("%d+") do idle[#idle + 1] = tonumber(n) end
+local dim_m, lock_m, off_m, sleep_m = idle[1] or 0, idle[2] or 10, idle[3] or 0, idle[4] or 0
+local function listener(minutes, comment, on_timeout, on_resume)
+    if minutes <= 0 then return "" end
+    return "\n# " .. comment .. "\nlistener {\n    timeout = " .. minutes * 60 ..
+        "\n    on-timeout = " .. on_timeout ..
+        (on_resume and ("\n    on-resume = " .. on_resume) or "") .. "\n}\n"
+end
+local scripts = home .. "/.config/hypr/scripts"
+local idle_changed = write(home .. "/.config/hypr/hypridle.conf",
+    "# Written by ~/.config/hypr/hyprland/look.lua. Edits are overwritten.\n" .. [[
 general {
     lock_cmd = pidof hyprlock || ]] .. home .. [[/.local/bin/dithershell-lock
     before_sleep_cmd = loginctl lock-session
+    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = "on" })'
 }
-
-# lock after 10 minutes idle
-listener {
-    timeout = 600
-    on-timeout = loginctl lock-session
-}
-]])
+]] .. listener(dim_m, "dim the screen", scripts .. "/idle-dim", scripts .. "/idle-dim undo")
+   .. listener(lock_m, "lock", "loginctl lock-session")
+   .. listener(off_m, "screen off", [[hyprctl dispatch 'hl.dsp.dpms({ action = "off" })']],
+                [[hyprctl dispatch 'hl.dsp.dpms({ action = "on" })']])
+   .. listener(sleep_m, "sleep", "systemctl suspend"))
+-- hypridle reads its config once: restart it (through Hyprland, so it can be stopped
+-- later; things started from here can't be) when it's running and the times changed
+if idle_changed then
+    os.execute("pgrep -u $(id -u) -x hypridle >/dev/null && { pkill -u $(id -u) -x hypridle; " ..
+        "hyprctl dispatch 'hl.dsp.exec_cmd(\"hypridle\")' >/dev/null; } &")
+end
 
 ----------------------------------------------------------------------------
 -- Session programs

@@ -39,6 +39,11 @@ MONITORS = HOME + "/.config/hypr/monitors.lua"
 BAR_POS = os.path.join(CONF, "bar-position")
 CLOCK12 = os.path.join(CONF, "clock-12h")
 THEME_AUTO = os.path.join(CONF, "theme-auto")  # "DAY NIGHT" themes, or missing when off
+IDLE = os.path.join(CONF, "idle")   # "DIM LOCK OFF SLEEP" minutes, 0 = never (look.lua -> hypridle)
+IDLE_STEPS = [("dim the screen", "", [0, 1, 2, 3, 5, 10, 15, 30], 0),
+              ("lock", "", [0, 1, 2, 3, 5, 10, 15, 20, 30, 60], 10),
+              ("screen off", "", [0, 1, 2, 3, 5, 10, 15, 20, 30, 60], 0),
+              ("sleep", "", [0, 5, 10, 15, 20, 30, 45, 60, 120], 0)]
 OFF_WEATHER = os.path.join(CONF, "off-weather")   # the dashboard's weather, off while this exists
 WEATHER_UNITS = os.path.join(CONF, "weather-units")
 UNITS = [("°C", "c"), ("°F", "f")]
@@ -591,6 +596,16 @@ class Settings(Gtk.ApplicationWindow):
         self.refreshers = {}
         self.wifi_page()
         self.bluetooth_page()
+        page = self.page("idle", "idle", "after this long without using the mouse or keyboard")
+        now = [int(v) for v in (read_first(IDLE) or "").split() if v.isdigit()]
+        self.idle = [now[i] if i < len(now) else d for i, (_t, _n, _o, d) in enumerate(IDLE_STEPS)]
+        for i, (title, note, opts, _d) in enumerate(IDLE_STEPS):
+            if self.idle[i] not in opts:
+                opts = sorted(opts + [self.idle[i]])
+            self.choice_row(page, title, note, ["never" if m == 0 else "%d min" % m for m in opts],
+                            opts.index(self.idle[i]), lambda k, i=i, opts=opts: self.set_idle(i, opts[k]))
+        self.label_into(page, "caffeine pauses all of these")
+
         self.audio_page()
         self.displays_page()
 
@@ -1358,6 +1373,11 @@ class Settings(Gtk.ApplicationWindow):
                                    [SCRIPTS + "/nightlight", "status"],
                                    after=lambda ok: self.night_opts.set_visible(
                                        run(SCRIPTS + "/nightlight", "status") == "on"))
+
+    def set_idle(self, step, minutes):
+        self.idle[step] = minutes
+        # look.lua rewrites hypridle's config and restarts it
+        self.write_bar_setting(IDLE, " ".join(str(m) for m in self.idle))
 
     def on_weather(self, sw, state):
         try:
