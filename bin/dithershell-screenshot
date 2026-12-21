@@ -2,8 +2,19 @@
 # Screenshot: save to ~/Pictures/Screenshots, copy to clipboard, notify.
 #   dithershell-screenshot          whole screen
 #   dithershell-screenshot region   drag a box with slurp (Esc cancels)
+#   dithershell-screenshot edit F   open F in satty to draw on it
+# Clicking the notification opens the screenshot in satty (when it's installed).
+# In satty, Enter saves over the screenshot and copies it; Esc closes without saving.
 dir="$HOME/Pictures/Screenshots"
 mkdir -p "$dir"
+edit() {
+    satty --filename "$1" --output-filename "$1"
+}
+if [ "$1" = edit ] && [ -n "$2" ]; then
+    edit "$2"
+    exit
+fi
+
 f="$dir/$(date +%Y-%m-%d_%H-%M-%S).png"
 if [ "$1" = region ]; then
     geom=$(slurp) || exit 0
@@ -12,5 +23,14 @@ else
     grim "$f" || exit 1
 fi
 wl-copy --type image/png < "$f"
-timeout 2 notify-send -a Screenshot -i "$f" "Screenshot saved" "${f#$HOME/}" 2>/dev/null
+if command -v satty >/dev/null 2>&1; then
+    # wait (in the background) for a click on the notification
+    (
+        action=$(timeout 30 notify-send -a Screenshot -i "$f" -t 8000 -w \
+            -A default=edit -A edit=edit "Screenshot saved" "${f#$HOME/}  (click to edit)" 2>/dev/null)
+        [ "$action" = default ] || [ "$action" = edit ] && edit "$f"
+    ) >/dev/null 2>&1 &
+else
+    timeout 2 notify-send -a Screenshot -i "$f" "Screenshot saved" "${f#$HOME/}" 2>/dev/null
+fi
 exit 0

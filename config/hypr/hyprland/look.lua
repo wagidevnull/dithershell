@@ -482,6 +482,46 @@ textbox { text-color: @fg; background-color: transparent; }
 ]]):gsub("@(%w+)@", function(k) return c[k] or c.fg end))
 
 ----------------------------------------------------------------------------
+-- Screenshot editor (satty, opened from the screenshot notification)
+----------------------------------------------------------------------------
+do
+    -- the theme's own colours first (each once), then plain bright ones, since
+    -- two-colour themes have no real red for marking things up
+    local pal, seen = {}, {}
+    for _, k in ipairs({ "fg", "red", "yellow", "green", "blue", "purple", "cyan", "bg" }) do
+        local v = c[k] and c[k]:sub(1, 7):lower()
+        if v and not seen[v] then seen[v] = true; pal[#pal + 1] = '"' .. v .. '"' end
+    end
+    -- marks start out red: the theme's red when it has one, else a bright one
+    local red = 2
+    if #pal < 4 then   -- a two-colour theme: its "red" is just a grey
+        pal[#pal + 1] = '"#e03131"'
+        red = #pal
+    end
+    write(home .. "/.config/satty/config.toml", "# " .. header .. "\n" .. [[
+[general]
+early-exit = true
+initial-tool = "arrow"
+copy-command = "wl-copy"
+actions-on-enter = ["save-to-clipboard", "save-to-file", "exit"]
+actions-on-escape = ["exit"]
+no-window-decoration = true
+
+[style]
+color = ]] .. red .. [[
+
+corner-radius = 0
+
+[font]
+family = "Terminess Nerd Font"
+
+[color-palette]
+palette = []] .. table.concat(pal, ", ") .. [[]
+custom = ["#f08c00", "#ffd43b", "#2f9e44", "#1971c2", "#ffffff", "#000000"]
+]])
+end
+
+----------------------------------------------------------------------------
 -- Lock screen (hyprlock) and idle (hypridle)
 ----------------------------------------------------------------------------
 local function rgba(hex, a) return "rgba(" .. hex:sub(2) .. (a or "ff") .. ")" end

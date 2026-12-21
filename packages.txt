@@ -28,6 +28,7 @@ figlet
 # screenshots, clipboard, recording, colour picker
 grim
 slurp
+satty
 wl-clipboard
 cliphist
 ydotool

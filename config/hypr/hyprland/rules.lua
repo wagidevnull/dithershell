@@ -51,6 +51,8 @@ hl.window_rule({ match = { float = true, xwayland = false }, center = true })
 
 -- xclock (rofi entry in share/applications): a small floating clock instead of a tiled half-screen
 hl.window_rule({ match = { class = "XClock" }, float = true, size = "320 320", center = true })
+-- screenshot editor (satty opens at the image size, which can be the whole screen)
+hl.window_rule({ match = { class = "com.gabm.satty" }, float = true, size = "(monitor_w*0.8) (monitor_h*0.8)", center = true })
 
 -- Picture in picture (move and resize done via resizer in execs.lua)
 hl.window_rule({
@@ -71,7 +73,7 @@ tagged_rule(opaque_tag, {
     "foot|kitty",                    -- Terminals
     "equibop",                       -- Discord client
     "org.quickshell",                -- Quickshell
-    "feh|imv|swappy",                -- Image viewers
+    "feh|imv|swappy|com.gabm.satty", -- Image viewers, screenshot editor
     "krita|gimp|inkscape|darktable", -- Image editors
     "resolve|kdenlive|shotcut",      -- Video editors
     "blender|godot",                 -- 3D editors
@@ -86,7 +88,7 @@ tagged_rule(float_tag, {
     "org.gnome.FileRoller|file-roller",   -- Archive manager
     "blueman-manager",                    -- Bluetooth GUI
     "com.github.GradienceTeam.Gradience", -- GTK themer (deprecated)
-    "feh|imv|swappy",                     -- Image viewers
+    "feh|imv|swappy|com.gabm.satty",      -- Image viewers, screenshot editor
     "org.quickshell",                     -- Quickshell
     "nm-connection-editor",               -- Wi-Fi / network settings
 }, "class")

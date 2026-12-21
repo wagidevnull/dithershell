@@ -50,7 +50,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 | Super+L | lock |
 | Super+Tab | workspace overview |
 | Super+V / Super+Period | clipboard / emoji |
-| Print, Super+Shift+S | screenshot, region screenshot |
+| Print, Super+Shift+S | screenshot, region screenshot (click the notification to draw on it) |
 | Ctrl+Alt+Delete | session menu |
 | Super+Shift+E | log out (asks first) |
 | Super+/ | all keybinds |
