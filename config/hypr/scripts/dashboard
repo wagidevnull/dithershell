@@ -190,10 +190,26 @@ def lookup_cover(artist, title):
     return found or None
 
 
+def art_dithered():
+    """Album art in the theme's two colours (default), or as it is with off-art-dither."""
+    return not os.path.exists(CONF + "/off-art-dither")
+
+
+def plain_art(path, size):
+    """The centre square of the image, scaled to size x size (a pixbuf), or None."""
+    try:
+        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 400, 400, True)  # big images load quickly
+    except GLib.Error:
+        return None
+    side = min(pb.get_width(), pb.get_height())
+    pb = pb.new_subpixbuf((pb.get_width() - side) // 2, (pb.get_height() - side) // 2, side, side)
+    return pb.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
+
+
 def dither_art(path, cells):
     """cells x cells booleans: the image's light parts, Bayer-dithered, contrast stretched."""
     try:
-        pb = GdkPixbuf.Pixbuf.new_from_file(path)
+        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 400, 400, True)  # big images load quickly
     except GLib.Error:
         return None
     # the centre square, so wide or tall images aren't squashed
@@ -841,7 +857,12 @@ class Panel(Gtk.Window):
             path = art_file(found) if found else None
         else:
             path = art_file(url)
-        cells = dither_art(path, ART // CELL) if path else None
+        if not path:
+            cells = None
+        elif art_dithered():
+            cells = dither_art(path, ART // CELL)
+        else:
+            cells = plain_art(path, ART)   # a pixbuf: drawn as it is
         GLib.idle_add(self.set_art, url, cells)
 
     def set_art(self, url, cells):
@@ -852,7 +873,10 @@ class Panel(Gtk.Window):
 
     def draw_art(self, _area, cr):
         cr.set_source_rgb(*self.fg)
-        if self.art_cells:
+        if isinstance(self.art_cells, GdkPixbuf.Pixbuf):
+            Gdk.cairo_set_source_pixbuf(cr, self.art_cells, 0, 0)
+            cr.paint()
+        elif self.art_cells:
             for y, row in enumerate(self.art_cells):
                 for x, on in enumerate(row):
                     if on:

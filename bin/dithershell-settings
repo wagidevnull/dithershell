@@ -45,7 +45,8 @@ IDLE_STEPS = [("dim the screen", "", [0, 1, 2, 3, 5, 10, 15, 30], 0),
               ("lock", "", [0, 1, 2, 3, 5, 10, 15, 20, 30, 60], 10),
               ("screen off", "", [0, 1, 2, 3, 5, 10, 15, 20, 30, 60], 0),
               ("sleep", "", [0, 5, 10, 15, 20, 30, 45, 60, 120], 0)]
-OFF_WEATHER = os.path.join(CONF, "off-weather")   # the dashboard's weather, off while this exists
+OFF_WEATHER = os.path.join(CONF, "off-weather")
+OFF_ART_DITHER = os.path.join(CONF, "off-art-dither")   # the dashboard's album art in full colour   # the dashboard's weather, off while this exists
 WEATHER_UNITS = os.path.join(CONF, "weather-units")
 UNITS = [("°C", "c"), ("°F", "f")]
 BAR_START = os.path.join(CONF, "bar-start")      # d, distro or off (look.lua reads it)
@@ -477,15 +478,6 @@ class Settings(Gtk.ApplicationWindow):
                         1 if night[2] == "always" else 0,
                         lambda i: self.work(lambda: run(SCRIPTS + "/nightlight", "mode", NIGHT_MODES[i][1])))
 
-        weather = not os.path.exists(OFF_WEATHER)
-        self.switch_row(page, "weather", "on the dashboard, from open-meteo.com (sends your rough location)",
-                        weather, self.on_weather)
-        self.weather_opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24, visible=weather)
-        page.append(self.weather_opts)
-        units = read_first(WEATHER_UNITS) or ("f" if os.environ.get("LANG", "").startswith("en_US") else "c")
-        self.choice_row(self.weather_opts, "units", "", [label for label, _ in UNITS],
-                        1 if units == "f" else 0, lambda i: self.write_file(WEATHER_UNITS, UNITS[i][1]))
-
         page = self.page("theme", "theme")
         self.build_theme_auto(page)
         ring_row = Gtk.Box(spacing=12)
@@ -601,6 +593,18 @@ class Settings(Gtk.ApplicationWindow):
         self.choice_row(page, "workspaces", "always shown; busy ones past that show too",
                         [str(n) for n in WS_COUNTS], WS_COUNTS.index(ws) if ws in WS_COUNTS else WS_COUNTS.index(9),
                         lambda i: self.write_bar_setting(BAR_WS, str(WS_COUNTS[i])))
+
+        page = self.page("dashboard", "dashboard", "the panel at the middle of the top edge")
+        self.switch_row(page, "dither album art", "off shows the cover as it is",
+                        not os.path.exists(OFF_ART_DITHER), self.on_art_dither)
+        weather = not os.path.exists(OFF_WEATHER)
+        self.switch_row(page, "weather", "from open-meteo.com (sends your rough location)",
+                        weather, self.on_weather)
+        self.weather_opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24, visible=weather)
+        page.append(self.weather_opts)
+        units = read_first(WEATHER_UNITS) or ("f" if os.environ.get("LANG", "").startswith("en_US") else "c")
+        self.choice_row(self.weather_opts, "units", "", [label for label, _ in UNITS],
+                        1 if units == "f" else 0, lambda i: self.write_file(WEATHER_UNITS, UNITS[i][1]))
 
         page = self.page("qt", "qt theme", "style, fonts and icons for Qt apps")
         self.button_row(page, "open qt6ct", lambda *_: launch("qt6ct"))
@@ -1401,6 +1405,17 @@ class Settings(Gtk.ApplicationWindow):
         self.idle[step] = minutes
         # look.lua rewrites hypridle's config and restarts it
         self.write_bar_setting(IDLE, " ".join(str(m) for m in self.idle))
+
+    def on_art_dither(self, sw, state):
+        try:
+            if state and os.path.exists(OFF_ART_DITHER):
+                os.remove(OFF_ART_DITHER)
+            elif not state:
+                os.makedirs(CONF, exist_ok=True)
+                open(OFF_ART_DITHER, "w").close()
+        except OSError:
+            return True
+        return False
 
     def on_weather(self, sw, state):
         try:

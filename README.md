@@ -90,7 +90,7 @@ through `~/Pictures/Wallpapers` in a shuffled order.
 
 The dashboard's weather comes from [open-meteo.com](https://open-meteo.com),
 which gets your location rounded to about 10 km. Switch it off on the settings
-window's toggles page.
+window's dashboard page.
 
 `look.lua` is the hub. On every reload it reads the theme and writes the waybar,
 rofi, foot, hyprlock and hypridle configs.
