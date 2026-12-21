@@ -41,6 +41,8 @@ BAR_START = os.path.join(CONF, "bar-start")      # d, distro or off (look.lua re
 BAR_WS = os.path.join(CONF, "bar-workspaces")    # how many workspaces the bar always shows
 START_STYLES = [("dithershell d", "d"), ("distro logo", "distro"), ("off", "off")]
 WS_COUNTS = list(range(1, 11))
+NIGHT_TEMPS = [5500, 5000, 4500, 4000, 3500, 3000, 2500]   # night light warmth, kelvin
+NIGHT_MODES = [("sunset to sunrise", "auto"), ("all the time", "always")]
 BAR_TITLE = os.path.join(CONF, "bar-title")      # left or center: where the window title sits
 TITLE_POS = [("left", "left"), ("centred", "center")]
 DESKTOP_LINK = os.path.join(CONF, "wallpaper")
@@ -437,6 +439,19 @@ class Settings(Gtk.ApplicationWindow):
                         run(SCRIPTS + "/caffeine", "status") == "on", self.on_caffeine)
         self.switch_row(page, "do not disturb", "hide notification popups",
                         run(SCRIPTS + "/dnd", "status") == "on", self.on_dnd)
+        night = (run(SCRIPTS + "/nightlight", "get") or "on 4500 auto").split()
+        self.switch_row(page, "night light", "a warmer screen", night[0] == "on", self.on_nightlight)
+        # its options, indented under the switch and shown only while it's on
+        self.night_opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24,
+                                  visible=night[0] == "on")
+        page.append(self.night_opts)
+        temp = int(night[1]) if night[1].isdigit() else 4500
+        self.choice_row(self.night_opts, "warmth", "lower is warmer", ["%d K" % t for t in NIGHT_TEMPS],
+                        NIGHT_TEMPS.index(min(NIGHT_TEMPS, key=lambda t: abs(t - temp))),
+                        lambda i: self.work(lambda: run(SCRIPTS + "/nightlight", "temp", str(NIGHT_TEMPS[i]))))
+        self.choice_row(self.night_opts, "when", "", [label for label, _ in NIGHT_MODES],
+                        1 if night[2] == "always" else 0,
+                        lambda i: self.work(lambda: run(SCRIPTS + "/nightlight", "mode", NIGHT_MODES[i][1])))
 
         page = self.page("theme", "theme")
         ring_row = Gtk.Box(spacing=12)
@@ -1244,6 +1259,12 @@ class Settings(Gtk.ApplicationWindow):
 
     def on_caffeine(self, sw, state):
         return self.switch_command(sw, [SCRIPTS + "/caffeine", "on" if state else "off"], [SCRIPTS + "/caffeine", "status"])
+
+    def on_nightlight(self, sw, state):
+        return self.switch_command(sw, [SCRIPTS + "/nightlight", "on" if state else "off"],
+                                   [SCRIPTS + "/nightlight", "status"],
+                                   after=lambda ok: self.night_opts.set_visible(
+                                       run(SCRIPTS + "/nightlight", "status") == "on"))
 
     def on_dnd(self, sw, state):
         if (run(SCRIPTS + "/dnd", "status") == "on") == state:

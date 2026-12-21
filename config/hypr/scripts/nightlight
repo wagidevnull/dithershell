@@ -1,0 +1,73 @@
+#!/bin/sh
+# Night light: a warmer screen, through gammastep.
+#   nightlight            toggle
+#   nightlight on|off     (remembered across logins)
+#   nightlight start      at login: on unless switched off
+#   nightlight temp K     warmth at night, in kelvin (1000-6500; default 4500)
+#   nightlight mode auto|always
+#                         auto: sunset to sunrise where you are (via geoclue);
+#                         always: warm all the time
+#   nightlight status     prints on/off
+#   nightlight get        prints "on|off TEMP MODE"
+conf="$HOME/.config/dithershell"
+off_flag="$conf/off-nightlight"
+temp_file="$conf/nightlight-temp"
+mode_file="$conf/nightlight-mode"
+
+temp() {
+    t=$(head -n1 "$temp_file" 2>/dev/null)
+    case "$t" in ''|*[!0-9]*) t=4500 ;; esac
+    [ "$t" -lt 1000 ] && t=1000; [ "$t" -gt 6500 ] && t=6500
+    echo "$t"
+}
+mode() { [ "$(head -n1 "$mode_file" 2>/dev/null)" = always ] && echo always || echo auto; }
+running() { pgrep -u "$(id -u)" -x gammastep >/dev/null; }
+
+stop() {
+    pkill -u "$(id -u)" -x gammastep
+    i=0; while running && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+    pkill -u "$(id -u)" -KILL -x gammastep 2>/dev/null
+}
+
+start() {
+    stop
+    t=$(temp)
+    if [ "$(mode)" = always ]; then
+        # the same warmth day and night; any location will do, so geoclue isn't asked
+        cmd="gammastep -l 0:0 -t $t:$t"
+    else
+        cmd="gammastep -t 6500:$t"
+    fi
+    # started by Hyprland, so it gets a clean signal mask (a later pkill can stop it)
+    hyprctl dispatch "hl.dsp.exec_cmd(\"$cmd\")" >/dev/null 2>&1 || setsid -f $cmd >/dev/null 2>&1
+}
+
+on() {
+    rm -f "$off_flag"
+    start
+    notify-send -a "Night light" "Night light on" "$(temp) K, $( [ "$(mode)" = always ] && echo "all the time" || echo "sunset to sunrise")" 2>/dev/null
+}
+
+off() {
+    mkdir -p "$conf"; : > "$off_flag"
+    stop
+    notify-send -a "Night light" "Night light off" 2>/dev/null
+}
+
+case "${1:-toggle}" in
+    on) on ;;
+    off) off ;;
+    toggle) if [ -e "$off_flag" ]; then on; else off; fi ;;
+    start) [ -e "$off_flag" ] || start ;;
+    temp)
+        case "$2" in ''|*[!0-9]*) echo "usage: nightlight temp KELVIN" >&2; exit 2 ;; esac
+        mkdir -p "$conf"; echo "$2" > "$temp_file"
+        [ -e "$off_flag" ] || start ;;
+    mode)
+        case "$2" in auto|always) ;; *) echo "usage: nightlight mode auto|always" >&2; exit 2 ;; esac
+        mkdir -p "$conf"; echo "$2" > "$mode_file"
+        [ -e "$off_flag" ] || start ;;
+    status) [ -e "$off_flag" ] && echo off || echo on ;;
+    get) echo "$( [ -e "$off_flag" ] && echo off || echo on) $(temp) $(mode)" ;;
+    *) echo "usage: nightlight [toggle|on|off|start|temp K|mode auto|always|status|get]" >&2; exit 2 ;;
+esac

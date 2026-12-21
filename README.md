@@ -32,8 +32,8 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 - Top-right corner: quick settings. Bottom-right corner: system menu.
 - `dithershell-settings`, `/settings` in the launcher, or the button left of the
   workspaces opens the settings
-  window: theme, wallpaper, bar, Wi-Fi, Bluetooth, audio, displays, lock screen
-  and the rest.
+  window: theme, wallpaper, bar, night light, Wi-Fi, Bluetooth, audio, displays,
+  lock screen and the rest.
 - `/theme` and `/wallpaper` in the launcher to open those pickers, `/keys` for
   the keybind list.
 

@@ -7,19 +7,22 @@ theme_file="$HOME/.config/dithershell/theme.lua"
 
 caf=$("$scripts/caffeine" status)
 dnd=$("$scripts/dnd" status)
+night=$("$scripts/nightlight" status)
 theme=$(sed -n 's/^local theme *= *"\([^"]*\)".*/\1/p' "$theme_file" | head -n1)
 
 choice=$(printf '%s\n' \
     "caffeine: $caf" \
     "do not disturb: $dnd" \
+    "night light: $night" \
     "theme: $theme" \
     "wallpaper" \
     "dithershell" |
-    rofi -dmenu -i -no-custom -p "quick settings" -l 5 -location 3 -xoffset -20 -yoffset 20) || exit 0
+    rofi -dmenu -i -no-custom -p "quick settings" -l 6 -location 3 -xoffset -20 -yoffset 20) || exit 0
 
 case "$choice" in
     caffeine*) "$scripts/caffeine" toggle ;;
     "do not disturb"*) "$scripts/dnd" toggle ;;
+    "night light"*) "$scripts/nightlight" toggle ;;
     theme*)
         # stays open after Enter (rofi script mode); Esc or mod+q closes it
         exec rofi -show theme -modi "theme:$scripts/theme-picker" ;;
