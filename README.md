@@ -33,7 +33,8 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 - `dithershell-settings` (or `/settings` in the launcher) opens the settings
   window: theme, wallpaper, bar, Wi-Fi, Bluetooth, audio, displays, lock screen
   and the rest.
-- `/theme` and `/wallpaper` in the launcher to open those pickers.
+- `/theme` and `/wallpaper` in the launcher to open those pickers, `/keys` for
+  the keybind list.
 
 | Key | Does |
 | --- | --- |
@@ -45,6 +46,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 | Print, Super+Shift+S | screenshot, region screenshot |
 | Ctrl+Alt+Delete | session menu |
 | Super+Shift+E | log out (asks first) |
+| Super+/ | all keybinds |
 
 The rest of the bindings, and the default apps, are in `config/hypr/variables.lua`.
 

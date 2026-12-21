@@ -55,6 +55,7 @@ create_bind(
 
 -- Misc
 create_bind(vars.kbSession, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/session-menu"))
+create_bind(vars.kbKeybinds, hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || " .. os.getenv("HOME") .. "/.config/hypr/scripts/keybinds"))
 create_bind(vars.kbLogout, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/session-menu 'log out'"))
 create_bind(vars.kbShowSidebar, hl.dsp.exec_cmd("makoctl restore")) -- bring back the last notification
 create_bind(vars.kbClearNotifs, hl.dsp.exec_cmd("makoctl dismiss --all"), locked)
@@ -213,3 +214,124 @@ create_bind(
         " -a 'Shell' -A 'Test1=I got it!' -A 'Test2=Another action'"
     )
 )
+
+
+-- Keybind list (Super+/, scripts/keybinds): written to ~/.cache/dithershell/keybinds at
+-- every reload. Labels live here, keys come from variables.lua, so a changed bind shows
+-- its new keys. Add a row here when adding a bind.
+local help = {
+    "apps",
+    { "launcher",                     vars.kbLauncher },
+    { "terminal",                     vars.kbTerminal },
+    { "browser",                      vars.kbBrowser },
+    { "editor",                       vars.kbEditor },
+    { "files",                        vars.kbFileExplorer },
+    { "audio settings",               vars.kbAudioSettings },
+    { "clipboard",                    vars.kbClipboard },
+    { "delete from clipboard",        vars.kbClipboardDel },
+    { "type latest clipboard entry",  vars.kbClipboardPasteLatest },
+    { "emoji",                        vars.kbEmoji },
+    { "colour picker",                vars.kbColorPicker },
+    "windows",
+    { "close window or menu",         vars.kbCloseWindow },
+    { "focus window",                 "SUPER + arrows" },
+    { "move window",                  "SUPER + SHIFT + arrows" },
+    { "next / previous window",       { vars.kbWindowCycleNext, vars.kbWindowCyclePrev } },
+    { "fullscreen",                   vars.kbWindowFullscreen },
+    { "maximise",                     vars.kbWindowBorderedFullscreen },
+    { "float",                        vars.kbToggleWindowFloating },
+    { "pin on all workspaces",        vars.kbPinWindow },
+    { "picture in picture",           vars.kbWindowPip },
+    { "centre",                       vars.kbCenterWindow },
+    { "default size, centred",        vars.kbNormalizeWindow },
+    { "drag to move",                 { vars.kbMoveWindow, "SUPER + mouse:272" } },
+    { "drag to resize",               { vars.kbResizeWindow, "SUPER + mouse:273" } },
+    { "narrower / wider",             { vars.kbWindowDecreaseWidth, vars.kbWindowIncreaseWidth } },
+    { "shorter / taller",             { vars.kbWindowDecreaseHeight, vars.kbWindowIncreaseHeight } },
+    { "group windows",                vars.kbToggleGroup },
+    { "take window out of group",     vars.kbUngroup },
+    { "lock group",                   vars.kbGroupLockActive },
+    { "next / previous in group",     { vars.kbWindowGroupCycleNext, vars.kbWindowGroupCyclePrev } },
+    "workspaces",
+    { "workspace 1-10",               vars.kbGoToWs .. " + 1-0" },
+    { "move window to workspace",     vars.kbMoveWinToWs .. " + 1-0" },
+    { "workspace group 1-10",         vars.kbGoToWsGroup .. " + 1-0" },
+    { "move window to group",         vars.kbMoveWinToWsGroup .. " + 1-0" },
+    { "next workspace",               vars.kbNextWs },
+    { "previous workspace",           vars.kbPrevWs },
+    { "next / previous group",        { vars.kbNextWsGroup, vars.kbPrevWsGroup } },
+    { "move window to next",          vars.kbMoveWinToWsNext },
+    { "move window to previous",      vars.kbMoveWinToWsPrev },
+    { "scratchpad",                   vars.kbSpecialWs },
+    { "move window to scratchpad",    vars.kbMoveWinToWsSpecial },
+    { "move window out of it",        vars.kbMoveWinFromWsSpecial },
+    { "system monitor",               vars.kbSystemMonitorWs },
+    { "music",                        vars.kbMusicWs },
+    { "chat",                         vars.kbCommunicationWs },
+    { "todo",                         vars.kbTodoWs },
+    "screen",
+    { "screenshot",                   vars.kbScreenshot },
+    { "region screenshot",            { vars.kbScreenshotFreeze, vars.kbScreenshotRegion } },
+    { "record",                       vars.kbRecord },
+    { "record with sound",            vars.kbRecordSound },
+    { "record region",                vars.kbRecordRegion },
+    "media",
+    { "play / pause",                 vars.kbMediaToggle },
+    { "next / previous track",        { vars.kbMediaNext, vars.kbMediaPrev } },
+    { "stop",                         vars.kbMediaStop },
+    { "mute",                         vars.kbVolumeMute },
+    "session",
+    { "keybinds (this list)",         vars.kbKeybinds },
+    { "session menu",                 vars.kbSession },
+    { "log out",                      vars.kbLogout },
+    { "lock",                         vars.kbLock },
+    { "show lock screen again",       vars.kbRestoreLock },
+    { "sleep",                        vars.kbSleep },
+    { "toggle bar",                   vars.kbShowPanels },
+    { "restart bar",                  "CTRL + SUPER + ALT + R" },
+    { "last notification",            vars.kbShowSidebar },
+    { "clear notifications",          vars.kbClearNotifs },
+}
+
+local key_names = {
+    super = "Super", super_l = "", shift = "Shift", ctrl = "Ctrl", control = "Ctrl", alt = "Alt",
+    mouse_down = "scroll down", mouse_up = "scroll up", ["mouse:272"] = "left drag",
+    ["mouse:273"] = "right drag", page_down = "PgDn", page_up = "PgUp", minus = "-",
+    equal = "=", comma = ",", period = ".", backslash = "\\", slash = "/", escape = "Esc",
+    arrows = "arrows", space = "Space", tab = "Tab", backspace = "Backspace", delete = "Del", print = "Print",
+}
+
+local function pretty(keys)
+    if type(keys) == "table" then
+        local out = {}
+        for _, k in ipairs(keys) do out[#out + 1] = pretty(k) end
+        return table.concat(out, "  ")
+    end
+    local parts = {}
+    for raw in tostring(keys):gmatch("[^+]+") do
+        local part = raw:match("^%s*(.-)%s*$")
+        local name = key_names[part:lower()]
+        if name == nil then name = #part == 1 and part:upper() or (part:sub(1, 1):upper() .. part:sub(2)) end
+        if name ~= "" then parts[#parts + 1] = name end
+    end
+    return table.concat(parts, "+")
+end
+
+do
+    local function esc(t) return (t:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
+    local lines = {}
+    for _, row in ipairs(help) do
+        if type(row) == "string" then
+            lines[#lines + 1] = "<b>" .. row .. "</b>"
+        elseif row[2] then
+            lines[#lines + 1] = esc(string.format("  %-30s %s", row[1], pretty(row[2])))
+        end
+    end
+    local dir = (os.getenv("XDG_CACHE_HOME") or os.getenv("HOME") .. "/.cache") .. "/dithershell"
+    os.execute('mkdir -p "' .. dir .. '"')
+    local f = io.open(dir .. "/keybinds", "w")
+    if f then
+        f:write(table.concat(lines, "\n"), "\n")
+        f:close()
+    end
+end
