@@ -299,6 +299,12 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "justify": "center",
         "interval": 60,
         "tooltip-format": "<tt>{calendar}</tt>\n\n<small>click: ]] .. (clock12 and "24" or "12") .. [[-hour clock</small>",
+        "calendar": {
+            "format": {
+                "months": "{}", "weekdays": "{}", "days": "{}",
+                "today": "<span background=']] .. c.fg .. [[' color=']] .. c.bg .. [['><b>{}</b></span>"
+            }
+        },
         "on-click": "]] .. home .. [[/.config/hypr/scripts/clock-format toggle"
     }
 }
