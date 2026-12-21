@@ -12,6 +12,7 @@ changes goes through the same commands as the rest of dithershell
 (dithershell-dither, dithershell-lockfade, the lock-wallpaper link), so the
 command line and this window always agree.
 """
+import atexit
 import hashlib
 import json
 import os
@@ -335,6 +336,12 @@ def load_thumb(path):
         return cached
     except (GLib.Error, OSError):
         return None
+
+
+def volume_percent(d):
+    """The loudest channel of a pactl device or app, in percent."""
+    vals = [v.get("value_percent", "0%") for v in d.get("volume", {}).values()] or ["0%"]
+    return max(int(v.rstrip("%")) for v in vals)
 
 
 def read_first(path):
@@ -938,6 +945,70 @@ class Settings(Gtk.ApplicationWindow):
         page.append(self.audio_box)
         self.refreshers["audio"] = self.refresh_audio
         self.volume_busy = {}
+        self.audio_controls = {}    # (kind, target) -> (slider, mute button)
+        self.audio_syncing = False  # True while the page copies changes made elsewhere
+        self.audio_pending = None   # "sync" or "rebuild", waiting to run
+        self.watch_audio()
+
+    def watch_audio(self):
+        """Follow changes made elsewhere (the volume and mute keys, other apps) through
+        `pactl subscribe`: mute buttons and sliders follow along, and the page is rebuilt
+        when a device or app comes or goes."""
+        try:
+            proc = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return
+        atexit.register(proc.terminate)
+
+        def read():
+            for line in proc.stdout:
+                # Event 'change' on sink #56 / Event 'new' on sink-input #12 / ...
+                parts = line.split()
+                if len(parts) < 4 or parts[3] not in ("sink", "source", "sink-input", "server"):
+                    continue
+                what = "sync" if parts[1] == "'change'" and parts[3] != "server" else "rebuild"
+                GLib.idle_add(self.audio_event, what)
+        threading.Thread(target=read, daemon=True).start()
+
+    def audio_event(self, what):
+        # events come in bursts: handle them together a moment later
+        first = self.audio_pending is None
+        if self.audio_pending != "rebuild":
+            self.audio_pending = what
+        if first:
+            GLib.timeout_add(120, self.audio_flush)
+        return False
+
+    def audio_flush(self):
+        what, self.audio_pending = self.audio_pending, None
+        if what == "rebuild":
+            self.refresh_audio()
+        else:
+            def get():
+                return pactl_json("sinks"), pactl_json("sources"), pactl_json("sink-inputs")
+            self.work(get, self.sync_audio)
+        return False
+
+    def sync_audio(self, r):
+        if isinstance(r, Exception):
+            return
+        self.audio_syncing = True
+        try:
+            for kind, devs in zip(("sink", "source", "sink-input"), r):
+                for d in devs:
+                    key = (kind, str(d["index"]) if kind == "sink-input" else d["name"])
+                    if key not in self.audio_controls:
+                        continue
+                    scale, mute = self.audio_controls[key]
+                    if mute.get_active() != bool(d.get("mute")):
+                        mute.set_active(bool(d.get("mute")))
+                    if key not in self.volume_busy:   # not while the slider is being dragged
+                        vol = volume_percent(d)
+                        if int(scale.get_value()) != vol:
+                            scale.set_value(vol)
+        finally:
+            self.audio_syncing = False
 
     def refresh_audio(self):
         def get():
@@ -947,6 +1018,7 @@ class Settings(Gtk.ApplicationWindow):
 
     def show_audio(self, r):
         self.clear(self.audio_box)
+        self.audio_controls = {}
         if isinstance(r, Exception):
             self.label_into(self.audio_box, "couldn't read audio devices")
             return
@@ -978,18 +1050,18 @@ class Settings(Gtk.ApplicationWindow):
         text.set_size_request(260, -1)
         text.set_hexpand(False)
         row.append(text)
-        vol = max([v.get("value_percent", "0%") for v in d.get("volume", {}).values()] or ["0%"],
-                  key=lambda v: int(v.rstrip("%")))
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 150, 1)
-        scale.set_value(int(vol.rstrip("%")))
+        scale.set_value(volume_percent(d))
         scale.set_hexpand(True)
         scale.add_mark(100, Gtk.PositionType.BOTTOM, None)
-        scale.connect("value-changed", lambda sc: self.set_volume(kind, target, int(sc.get_value())))
+        scale.connect("value-changed", lambda sc: None if self.audio_syncing
+                      else self.set_volume(kind, target, int(sc.get_value())))
         row.append(scale)
         mute = Gtk.ToggleButton(label="mute", active=bool(d.get("mute")), valign=Gtk.Align.CENTER)
-        mute.connect("toggled", lambda b: self.work(lambda: subprocess.run(
+        mute.connect("toggled", lambda b: None if self.audio_syncing else self.work(lambda: subprocess.run(
             ["pactl", "set-%s-mute" % kind, target, "1" if b.get_active() else "0"], capture_output=True)))
         row.append(mute)
+        self.audio_controls[(kind, target)] = (scale, mute)
         parent.append(row)
 
     def set_volume(self, kind, target, percent):
