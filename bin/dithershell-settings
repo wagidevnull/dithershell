@@ -168,6 +168,7 @@ scale highlight { background: %(fg)s; border-radius: 0; }
 scale slider { background: %(fg)s; border-radius: 0; min-width: 12px; min-height: 18px; box-shadow: none; border: none; }
 dropdown button, spinbutton, entry, passwordentry { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; border-radius: 0; box-shadow: none; }
 spinbutton button { border: none; border-left: 2px solid %(fg)s; }
+popover, popover.background { font-family: "Terminess Nerd Font", "Terminus", monospace; font-size: 15px; }
 popover contents, popover > arrow { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; border-radius: 0; }
 togglebutton:checked, button:checked { background: %(fg)s; color: %(bg)s; }
 .ds-note { opacity: 0.6; font-size: 13px; }

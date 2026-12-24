@@ -15,7 +15,8 @@ FONT = "Terminess Nerd Font"
 CELL = 2
 # os-release ID -> Nerd Font logo
 LOGOS = {"arch": 0xf303, "archarm": 0xf303, "endeavouros": 0xf322, "manjaro": 0xf312,
-         "manjaro-arm": 0xf312, "garuda": 0xf337, "artix": 0xf31f}
+         "manjaro-arm": 0xf312, "garuda": 0xf337, "artix": 0xf31f, "cachyos": 0xf385,
+         "archlabs": 0xf31e, "archcraft": 0xf345}
 ARCH, TUX = 0xf303, 0xf31a
 
 
