@@ -10,8 +10,9 @@
 #   dithershell-lockfade status
 #   dithershell-lockfade remove   unload and delete the build
 #
-# A plugin is built for one exact Hyprland build. `load` compares the running
-# Hyprland's commit with the one it was built for and rebuilds when they differ
+# A plugin is built for one exact Hyprland build. `load` compares the installed
+# Hyprland (commit, plus the binary's size and date, since a distro rebuild keeps
+# the commit) with the one it was built for and rebuilds when they differ
 # (about 30 s; needs gcc, make, pkg-config and Hyprland's headers). If a build fails,
 # the lock screen just stays stock.
 
@@ -21,7 +22,10 @@ so="$out/dithershell-lockfade.so"
 stamp="$out/dithershell-lockfade.hyprland"
 off="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell/off-lockfade"   # look.lua reads this too
 
-hypr_commit() { Hyprland --version 2>/dev/null | sed -n 's/.* at commit \([0-9a-f]*\).*/\1/p' | head -n1; }
+hypr_build() {
+    commit=$(Hyprland --version 2>/dev/null | sed -n 's/.* at commit \([0-9a-f]*\).*/\1/p' | head -n1)
+    echo "$commit $(stat -L -c '%s %Y' "$(command -v Hyprland)" 2>/dev/null)"
+}
 
 build() {
     mkdir -p "$out"
@@ -30,16 +34,17 @@ build() {
         echo "build failed, see $out/build.log" >&2
         return 1
     fi
-    cp "$src/dithershell-lockfade.so" "$so" && hypr_commit >"$stamp"
+    # new file, then rename: writing over the .so in place crashes a Hyprland that has it loaded
+    cp "$src/dithershell-lockfade.so" "$so.new" && mv -f "$so.new" "$so" && hypr_build >"$stamp"
     make -s -C "$src" clean
-    echo "built for Hyprland $(cat "$stamp")"
+    echo "built for Hyprland $(cut -d" " -f1 "$stamp")"
 }
 
 loaded() { hyprctl plugin list 2>/dev/null | grep -q 'dithershell-lockfade'; }
 
 load() {
     loaded && return 0
-    if [ ! -f "$so" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$(hypr_commit)" ]; then
+    if [ ! -f "$so" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$(hypr_build)" ]; then
         build || return 1
     fi
     hyprctl plugin load "$so"
