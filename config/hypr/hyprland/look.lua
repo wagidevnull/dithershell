@@ -180,6 +180,10 @@ local title_center = read_first(home .. "/.config/dithershell/bar-title") == "ce
 local bar_net = io.open(home .. "/.config/dithershell/bar-netspeed", "r")
 if bar_net then bar_net:close() end
 local net_mod = bar_net and '"custom/netspeed", ' or ""
+-- kernel version on the bar when ~/.config/dithershell/bar-kernel exists (off by default, for room)
+local bar_kernel = io.open(home .. "/.config/dithershell/bar-kernel", "r")
+if bar_kernel then bar_kernel:close() end
+local kernel_mod = bar_kernel and '"custom/kernel", ' or ""
 local title_rotate = ({ left = 90, right = 270 })[bar_pos] or 0
 
 local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
@@ -201,8 +205,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false,
         "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
     },
-    "modules-right": ]] .. (bar_side and '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"tray", "custom/btbattery", "custom/battery", "clock"]'
-                                      or '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"tray", "custom/btbattery", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "custom/battery", "clock"]'
+                                      or '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "memory", "custom/battery", ' .. kernel_mod .. '"clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
         "persistent-workspaces": { "*": ]] .. bar_ws .. [[ },
@@ -256,6 +260,22 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "align": 0.5,
         "justify": "center",
         "on-click": "]] .. home .. [[/.config/hypr/scripts/kblayout next"
+    },
+    "custom/wifi": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/wifi waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": 10,
+        "on-click": "]] .. home .. [[/.local/bin/dithershell-settings wifi"
+    },
+    "custom/bluetooth": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/bluetooth waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": 10,
+        "on-click": "]] .. home .. [[/.local/bin/dithershell-settings bluetooth"
     },
     "custom/btbattery": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/bt-battery waybar",
@@ -389,6 +409,8 @@ window#waybar.empty #window { padding: 0; }
 #custom-netspeed.idle { opacity: 0.6; }
 #custom-btbattery.low { background: @red@; color: @bg@; }
 #custom-record { background: @red@; color: @bg@; margin: 0 6px; padding: 0 6px; }
+#custom-wifi, #custom-bluetooth { padding: 0 4px; margin: 0 4px; font-family: "Terminess Nerd Font"; font-size: 18px; }
+#custom-wifi.offline, #custom-bluetooth.off { opacity: 0.4; }
 #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { padding: 0 4px; margin: 0 4px; color: @yellow@;
     /* full-size Nerd Font icons (the Mono variant squeezes them into one cell), sized like the 16 px tray icons */
     font-family: "Terminess Nerd Font"; font-size: 18px; }
@@ -412,9 +434,9 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 #image.start { padding: 8px 0 6px; margin: 0; }
 /* custom blocks are only as wide as their text and sit at the left: make them as
    wide as the bar, and their "align": 0.5 centres the text */
-#custom-layout, #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power, #custom-battery { min-width: 44px; padding-left: 0; padding-right: 0; }
+#custom-layout, #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power, #custom-wifi, #custom-bluetooth, #custom-battery { min-width: 44px; padding-left: 0; padding-right: 0; }
 /* the icon font's characters have extra room on the left: 5 px on the right evens it */
-#custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
+#custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power, #custom-wifi, #custom-bluetooth { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
 #custom-battery { font-size: 12px; }
 #custom-record { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 11px; }
 #custom-notifications, #custom-updates, #custom-timer, #custom-btbattery, #custom-netspeed, #custom-kblayout { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }

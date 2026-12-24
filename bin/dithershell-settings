@@ -48,6 +48,7 @@ IDLE_STEPS = [("dim the screen", "", [0, 1, 2, 3, 5, 10, 15, 30], 0),
               ("sleep", "", [0, 5, 10, 15, 20, 30, 45, 60, 120], 0)]
 OFF_WEATHER = os.path.join(CONF, "off-weather")
 BAR_NET = os.path.join(CONF, "bar-netspeed")   # network speed on the bar
+BAR_KERNEL = os.path.join(CONF, "bar-kernel")  # kernel version on the bar (top and bottom only)
 WIDGETS_FILE = os.path.join(CONF, "widgets")    # desktop widgets (scripts/widgets)
 OFF_ART_DITHER = os.path.join(CONF, "off-art-dither")   # the dashboard's album art in full colour   # the dashboard's weather, off while this exists
 WEATHER_UNITS = os.path.join(CONF, "weather-units")
@@ -592,6 +593,8 @@ class Settings(Gtk.ApplicationWindow):
         self.sub_heading(page, "right side")
         self.switch_row(page, "network speed", "down and up, for the connection in use",
                         os.path.exists(BAR_NET), lambda sw, st: self.flag_bar_setting(sw, st, BAR_NET))
+        self.switch_row(page, "kernel version", "top and bottom bars only",
+                        os.path.exists(BAR_KERNEL), lambda sw, st: self.flag_bar_setting(sw, st, BAR_KERNEL))
         self.sub_heading(page, "window title")
         self.choice_row(page, "title position", "on side bars it runs sideways", [label for label, _ in TITLE_POS],
                         1 if read_first(BAR_TITLE) == "center" else 0,

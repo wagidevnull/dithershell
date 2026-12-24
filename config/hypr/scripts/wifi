@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Network on the bar (custom/wifi), in place of nm-applet's tray icon.
+
+  wifi waybar   JSON: Wi-Fi signal bars, a wired plug, or crossed out when offline
+                (hidden when NetworkManager isn't running)
+Click: settings > wifi.
+"""
+import json
+import subprocess
+import sys
+from html import escape
+
+BARS = ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"]
+WIRED, OFFLINE = "󰈀", "󰤮"
+
+
+def nmcli(*args):
+    try:
+        return subprocess.run(["nmcli", "-t", "-e", "yes", *args], capture_output=True, text=True,
+                              timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def fields(line):
+    """Split an nmcli -t line on unescaped colons."""
+    out, cur, esc = [], "", False
+    for ch in line:
+        if esc:
+            cur += ch; esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            out.append(cur); cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def state():
+    devs = nmcli("-f", "TYPE,STATE,CONNECTION,DEVICE", "device")
+    if devs is None:
+        return {"text": ""}
+    rows = [fields(l) for l in devs.splitlines() if l]
+    up = [r for r in rows if len(r) == 4 and r[1] == "connected"]
+    wifi = next((r for r in up if r[0] == "wifi"), None)
+    wired = next((r for r in up if r[0] == "ethernet"), None)
+    if wifi:
+        signal, ssid = 0, wifi[2]
+        for r in map(fields, (nmcli("-f", "IN-USE,SIGNAL,SSID", "device", "wifi", "list", "--rescan", "no")
+                              or "").splitlines()):
+            if len(r) == 3 and r[0] == "*":
+                signal, ssid = int(r[1] or 0), r[2] or ssid
+                break
+        glyph = BARS[min(signal * len(BARS) // 100, len(BARS) - 1)]
+        tip = "<b>%s</b>\n%d%% signal" % (escape(ssid), signal)
+        if wired:
+            tip += "\nwired: " + escape(wired[2])
+        return {"text": glyph, "tooltip": tip, "class": "wifi"}
+    if wired:
+        return {"text": WIRED, "tooltip": "wired: " + escape(wired[2]), "class": "wired"}
+    return {"text": OFFLINE, "tooltip": "offline", "class": "offline"}
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["waybar"]:
+        sys.exit(__doc__)
+    print(json.dumps(state(), ensure_ascii=False))

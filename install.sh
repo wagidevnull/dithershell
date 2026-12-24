@@ -38,6 +38,18 @@ link config/fontconfig/fonts.conf  "$HOME/.config/fontconfig/fonts.conf"
 for f in "$here"/bin/dithershell-*; do link "bin/$(basename "$f")" "$HOME/.local/bin/$(basename "$f")"; done
 for f in "$here"/share/applications/*.desktop; do link "share/applications/$(basename "$f")" "$HOME/.local/share/applications/$(basename "$f")"; done
 
+# tray apps the bar replaces (custom/wifi, custom/bluetooth, custom/updates): keep them from
+# starting at login. blueman's applet stays (it answers pairing requests); only its tray icon goes.
+for app in nm-applet arch-update-tray; do
+    [ -e "/etc/xdg/autostart/$app.desktop" ] && [ ! -e "$HOME/.config/autostart/$app.desktop" ] || continue
+    mkdir -p "$HOME/.config/autostart"
+    printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$app" > "$HOME/.config/autostart/$app.desktop"
+    echo "hidden: $app (the bar shows this now)"
+done
+if command -v blueman-applet >/dev/null 2>&1; then
+    gsettings set org.blueman.general plugin-list "['!StatusNotifierItem']" 2>/dev/null || true
+fi
+
 # palettize (wallpaper recolouring, settings > wallpaper): a separate script, not an
 # Arch package. Fetch it if it isn't installed; dithershell works without it.
 if ! command -v palettize >/dev/null 2>&1; then

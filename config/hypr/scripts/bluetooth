@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Bluetooth on the bar (custom/bluetooth), in place of blueman's tray icon.
+
+  bluetooth waybar   JSON: on, off, or connected (with the devices on hover);
+                     hidden when there's no Bluetooth adapter
+Click: settings > bluetooth.
+"""
+import json
+import sys
+from html import escape
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+ON, OFF, CONNECTED = "󰂯", "󰂲", "󰂱"
+
+
+def objects():
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        reply = bus.call_sync("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                              None, GLib.VariantType("(a{oa{sa{sv}}})"), Gio.DBusCallFlags.NONE, 2000, None)
+    except GLib.Error:
+        return {}
+    return reply.unpack()[0]
+
+
+def state():
+    objs = objects()
+    adapters = [i["org.bluez.Adapter1"] for i in objs.values() if "org.bluez.Adapter1" in i]
+    if not adapters:
+        return {"text": ""}
+    if not any(a.get("Powered") for a in adapters):
+        return {"text": OFF, "tooltip": "Bluetooth off", "class": "off"}
+    names = sorted(d.get("Alias") or d.get("Name") or "device"
+                   for d in (i.get("org.bluez.Device1") for i in objs.values()) if d and d.get("Connected"))
+    if names:
+        return {"text": CONNECTED, "tooltip": "\n".join(escape(n) for n in names), "class": "connected"}
+    return {"text": ON, "tooltip": "Bluetooth on", "class": "on"}
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["waybar"]:
+        sys.exit(__doc__)
+    print(json.dumps(state(), ensure_ascii=False))
