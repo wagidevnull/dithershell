@@ -564,9 +564,12 @@ class Settings(Gtk.ApplicationWindow):
 
         page = self.page("lock", "lock screen", "wallpaper")
         self.lock_flow = self.wallpaper_grid(page, LOCK_LINK, match=True)
-        if shutil.which("sddm"):
+        if shutil.which("pacman") or shutil.which("sddm"):
             self.sub_heading(page, "login screen")
-            self.switch_row(page, "dithershell login screen", "SDDM, with this theme and wallpaper",
+            note = "SDDM, with this theme and wallpaper"
+            if not shutil.which("sddm"):
+                note += " (installs SDDM; works from the next boot)"
+            self.switch_row(page, "dithershell login screen", note,
                             run("dithershell-sddm", "status") == "on", self.on_sddm)
 
         page = self.page("bar", "bar")

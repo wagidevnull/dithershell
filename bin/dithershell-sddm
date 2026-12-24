@@ -2,14 +2,17 @@
 # Login screen (SDDM) in the dithershell look: the lock screen's box, theme colours and
 # lock screen wallpaper.
 #   dithershell-sddm install   copy the theme to /usr/share/sddm/themes/dithershell and make
-#                              it SDDM's theme (asks for your password). Run again after
+#                              it SDDM's theme (asks for your password). Installs SDDM if
+#                              it's missing and, if another login screen (greetd, gdm...) is
+#                              in use, switches to SDDM from the next boot. Run again after
 #                              pulling dithershell to update the theme files.
 #   dithershell-sddm sync      copy the current theme colours, clock format and lock screen
 #                              wallpaper for SDDM (no root). look.lua and dithershell-wallpaper
 #                              run it, so theme and wallpaper changes carry over.
 #   dithershell-sddm status    on if SDDM uses the theme, else off
 #   dithershell-sddm test      show the login screen in a window (sddm-greeter test mode)
-#   dithershell-sddm remove    back to SDDM's default theme
+#   dithershell-sddm remove    back to SDDM's default theme, or to the login screen that
+#                              was in use before install switched to SDDM
 #
 # SDDM can't read your home folder, so sync writes to /var/lib/dithershell/sddm (yours,
 # made by install); the theme's theme.conf.user links to the theme.conf there.
@@ -20,6 +23,7 @@ src="$here/../share/sddm/dithershell"
 dest=/usr/share/sddm/themes/dithershell
 state=/var/lib/dithershell/sddm
 sddmconf=/etc/sddm.conf.d/dithershell.conf
+previous=/var/lib/dithershell/previous-dm   # login screen install switched away from
 conf="$HOME/.config/dithershell"
 
 sync() {
@@ -54,31 +58,50 @@ sync() {
 
 case "${1:-}" in
     sync) sync ;;
-    status) [ -f "$sddmconf" ] && [ -d "$dest" ] && echo on || echo off ;;
+    status) [ -f "$sddmconf" ] && [ -d "$dest" ] && [ "$(systemctl is-enabled sddm 2>/dev/null)" = enabled ] \
+                && echo on || echo off ;;
     install)
         [ -d "$src" ] || { echo "no theme files at $src" >&2; exit 1; }
-        command -v sddm >/dev/null || { echo "sddm is not installed" >&2; exit 1; }
+        dm=$(systemctl show -p Id --value display-manager.service 2>/dev/null || true)
         pkexec "$(readlink -f "$0")" root-install "$(id -un)" "$(readlink -f "$src")"
         sync
-        echo "installed: SDDM uses the dithershell theme from the next login screen" ;;
+        case "$dm" in
+            ""|sddm.service|display-manager.service) echo "installed: SDDM uses the dithershell theme from the next login screen" ;;
+            *) echo "installed: SDDM with the dithershell theme replaces ${dm%.service} from the next boot" ;;
+        esac ;;
     remove)
         pkexec "$(readlink -f "$0")" root-remove
-        echo "removed: SDDM is back to its default theme" ;;
+        echo "removed: back to SDDM's default theme, or the login screen you had before" ;;
     test)
         d=$dest; [ -d "$d" ] || d=$(readlink -f "$src")
         exec sddm-greeter-qt6 --test-mode --theme "$d" ;;
     root-install)  # through pkexec: root-install USER THEME-DIR
         [ "$(id -u)" = 0 ] || exit 1
         user=$2 from=$3
+        if ! command -v sddm >/dev/null; then
+            pacman -S --needed --noconfirm sddm || {
+                echo "couldn't install sddm (try: sudo pacman -Syu sddm)" >&2; exit 1; }
+        fi
         rm -rf "$dest.new"
         cp -rL "$from" "$dest.new"   # -L: the bundled wallpaper is a link into the repo
         ln -sfn "$state/theme.conf" "$dest.new/theme.conf.user"
         rm -rf "$dest" && mv "$dest.new" "$dest"
         mkdir -p "$state" && chown "$user": "$state" && chmod 755 "$state" /var/lib/dithershell
         mkdir -p "${sddmconf%/*}"
-        printf '%s\n' "# dithershell-sddm install" "[Theme]" "Current=dithershell" > "$sddmconf" ;;
+        printf '%s\n' "# dithershell-sddm install" "[Theme]" "Current=dithershell" > "$sddmconf"
+        # another login screen in use: SDDM takes over at the next boot (not now, so this
+        # session and its login screen keep running). remove switches back.
+        dm=$(systemctl show -p Id --value display-manager.service 2>/dev/null || true)
+        if [ -n "$dm" ] && [ "$dm" != sddm.service ] && [ "$dm" != display-manager.service ]; then
+            systemctl disable "$dm" && echo "$dm" > "$previous"
+        fi
+        systemctl enable sddm ;;
     root-remove)
         [ "$(id -u)" = 0 ] || exit 1
+        if [ -s "$previous" ]; then
+            dm=$(cat "$previous")
+            systemctl disable sddm && systemctl enable "$dm" && rm -f "$previous"
+        fi
         rm -rf "$dest" "$state" "$sddmconf"
         rmdir /var/lib/dithershell 2>/dev/null || true ;;
     *) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;

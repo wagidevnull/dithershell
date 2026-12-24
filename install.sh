@@ -52,9 +52,14 @@ if ! command -v palettize >/dev/null 2>&1; then
     esac
 fi
 
-# login screen: only if SDDM is the display manager. Needs root, so it asks first.
-if command -v sddm >/dev/null 2>&1 && [ "$("$here/bin/dithershell-sddm" status)" = off ]; then
-    printf 'Use the dithershell login screen for SDDM? (asks for your password) [y/N] '
+# login screen: SDDM with the dithershell theme. Installs SDDM and replaces another login
+# screen (greetd, gdm...) from the next boot if needed. Needs root, so it asks first.
+if [ "$("$here/bin/dithershell-sddm" status)" = off ]; then
+    if command -v sddm >/dev/null 2>&1; then
+        printf 'Use the dithershell login screen for SDDM? (asks for your password) [y/N] '
+    else
+        printf 'Use the dithershell login screen? Installs SDDM, from the next boot (asks for your password) [y/N] '
+    fi
     read -r ans || ans=
     case "$ans" in
         y|Y|yes) "$here/bin/dithershell-sddm" install || echo "sddm theme: install failed, skipped" ;;
