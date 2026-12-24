@@ -118,6 +118,7 @@ local themes = {
     ink = two_tone("#121212", "#e8e4d8"),
     paper = two_tone("#e9e4d6", "#2b2b2b"),     -- light
     sepia = two_tone("#f1e7d0", "#5b4636"),     -- light
+    latte = two_tone("#fff6ec", "#302110"),     -- light
     pocket = two_tone("#0f380f", "#9bbc0f"),
 }
 
