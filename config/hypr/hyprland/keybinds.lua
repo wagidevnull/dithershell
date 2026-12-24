@@ -72,12 +72,27 @@ create_bind(vars.kbRestoreLock, hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
 create_bind("CTRL + SUPER + SHIFT + R", hl.dsp.exec_cmd("pkill -u $(id -u) -x waybar"), release)
 create_bind("CTRL + SUPER + ALT + R", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/restart-bar"), release)
 
-for i = 1, 10 do
-    local key = i % 10 -- 10 maps to key 0
-    create_bind(vars.kbGoToWs .. " + " .. key, fn.wsaction("focus", "", i))
-    create_bind(vars.kbMoveWinToWs .. " + " .. key, fn.wsaction("move", "", i))
-    create_bind(vars.kbGoToWsGroup .. " + " .. key, fn.wsaction("focus", "group", i))
-    create_bind(vars.kbMoveWinToWsGroup .. " + " .. key, fn.wsaction("move", "group", i))
+-- mod + the number row. Bound by key position (code:10 is 1 ... code:19 is 0), because
+-- Shift turns 1 into ! (and AZERTY keyboards type symbols there), so "SUPER + SHIFT + 1"
+-- would never match.
+local function with_digit(mods, i)
+    local out = {}
+    for _, mod in ipairs(flatten_keybinds(mods)) do out[#out + 1] = mod .. " + code:" .. (9 + i) end
+    return out
+end
+
+for i = 1, 10 do -- 10 is the 0 key
+    create_bind(with_digit(vars.kbGoToWs, i), fn.wsaction("focus", "", i))
+    create_bind(with_digit(vars.kbMoveWinToWs, i), fn.wsaction("move", "", i))
+    create_bind(with_digit(vars.kbGoToWsGroup, i), fn.wsaction("focus", "group", i))
+    create_bind(with_digit(vars.kbMoveWinToWsGroup, i), fn.wsaction("move", "group", i))
+end
+
+-- cheat sheet: "mod + 1-0" for each mod
+local function digit_row(mods)
+    local out = {}
+    for _, mod in ipairs(flatten_keybinds(mods)) do out[#out + 1] = mod .. " + 1-0" end
+    return out
 end
 
 -- Go to workspace -1/+1
@@ -259,10 +274,10 @@ local help = {
     { "lock group",                   vars.kbGroupLockActive },
     { "next / previous in group",     { vars.kbWindowGroupCycleNext, vars.kbWindowGroupCyclePrev } },
     "workspaces",
-    { "workspace 1-10",               vars.kbGoToWs .. " + 1-0" },
-    { "move window to workspace",     vars.kbMoveWinToWs .. " + 1-0" },
-    { "workspace group 1-10",         vars.kbGoToWsGroup .. " + 1-0" },
-    { "move window to group",         vars.kbMoveWinToWsGroup .. " + 1-0" },
+    { "workspace 1-10",               digit_row(vars.kbGoToWs) },
+    { "move window to workspace",     digit_row(vars.kbMoveWinToWs) },
+    { "workspace group 1-10",         digit_row(vars.kbGoToWsGroup) },
+    { "move window to group",         digit_row(vars.kbMoveWinToWsGroup) },
     { "next workspace",               vars.kbNextWs },
     { "previous workspace",           vars.kbPrevWs },
     { "next / previous group",        { vars.kbNextWsGroup, vars.kbPrevWsGroup } },

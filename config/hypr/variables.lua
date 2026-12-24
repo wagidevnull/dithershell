@@ -58,10 +58,10 @@ return {
     ---- KEYBINDS ----
     ------------------
 
-    -- Modifier only, the actual binds will be mod + 0-9. These should be strings and not arrays.
+    -- Modifier only, the actual binds will be mod + 0-9 (a string, or an array for several).
     kbGoToWs                   = "SUPER",
     kbGoToWsGroup              = "CTRL + SUPER",
-    kbMoveWinToWs              = "SUPER + ALT",
+    kbMoveWinToWs              = { "SUPER + SHIFT", "SUPER + ALT" },
     kbMoveWinToWsGroup         = "CTRL + SUPER + ALT",
 
     -- All the following binds can be either an array of binds to bind multiple keys, or a single string.
