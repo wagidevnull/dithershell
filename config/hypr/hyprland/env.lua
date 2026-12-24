@@ -1,5 +1,12 @@
 local vars = require("variables")
 
+-- install.sh puts the dithershell-* scripts in ~/.local/bin; not every login adds it to PATH
+local bin  = os.getenv("HOME") .. "/.local/bin"
+local path = os.getenv("PATH") or "/usr/local/bin:/usr/bin"
+if not (":" .. path .. ":"):find(":" .. bin .. ":", 1, true) then
+    hl.env("PATH", bin .. ":" .. path)
+end
+
 -- Themes
 hl.env("QT_QPA_PLATFORMTHEME", "qt6ct") -- colours from dithershell-apptheme
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
