@@ -12,6 +12,20 @@ link() { # link <repo path> <target>
     ln -s "$src" "$dst"; echo "link:   $dst"
 }
 
+# packages first: without them the new session starts with no bar, wallpaper or
+# notifications. -Syu, not -S: stale package lists make every download fail.
+missing=$(pacman -T $(grep -v '^#' "$here/packages.txt") 2>/dev/null || true)
+if [ -n "$missing" ]; then
+    echo "missing packages:" $missing
+    printf 'Install them now with sudo pacman -Syu? [Y/n] '
+    read -r ans || ans=n
+    case "$ans" in
+        n|N|no) echo "skipped: packages (see packages.txt; dithershell won't start properly without them)" ;;
+        *) sudo pacman -Syu --needed $missing || {
+               echo "package install failed, nothing linked. Fix it and run install.sh again."; exit 1; } ;;
+    esac
+fi
+
 link config/hypr          "$HOME/.config/hypr"
 link config/foot/foot.ini "$HOME/.config/foot/foot.ini"
 link config/fish/config.fish "$HOME/.config/fish/config.fish"

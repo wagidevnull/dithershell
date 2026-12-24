@@ -16,10 +16,12 @@ Arch or an Arch-based distro, with a Hyprland new enough for Lua config.
 ```sh
 git clone https://github.com/wagidevnull/dithershell ~/dithershell
 cd ~/dithershell
-sudo pacman -S --needed $(grep -v '^#' packages.txt)
-paru -S --needed $(grep -v '^#' packages-aur.txt)   # optional
 ./install.sh
+paru -S --needed $(grep -v '^#' packages-aur.txt)   # optional
 ```
+
+`install.sh` installs anything missing from `packages.txt` first (it asks, then runs
+`sudo pacman -Syu`).
 
 `install.sh` symlinks the configs into `~/.config` and the scripts into
 `~/.local/bin`. It also offers to install [palettize](https://github.com/wagidevnull/palettize), which
