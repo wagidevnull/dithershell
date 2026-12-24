@@ -138,6 +138,8 @@ return {
     kbLogout                   = "SUPER + SHIFT + E",
     kbKeybinds                 = "SUPER + Slash",
     kbOverview                 = "SUPER + Tab",
+    kbSwitcher                 = "ALT + Tab",
+    kbSwitcherBack             = "ALT + SHIFT + Tab",
     kbShowSidebar              = "SUPER + N",
     kbClearNotifs              = "CTRL + ALT + C",
     kbShowPanels               = "SUPER + K",

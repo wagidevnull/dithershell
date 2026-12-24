@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Alt+Tab window switcher: a framed box in the middle of the screen with the open
+windows, most recently used first, their app icons dithered like the overview's.
+
+    switcher        open it on the previous window, or (already open) pick the next
+    switcher prev   the same, backwards (Alt+Shift+Tab)
+
+Hold Alt and tap Tab to move along; let go of Alt to go to the picked window.
+Also: arrows move, Enter goes, Esc closes, a click goes to that window.
+"""
+import fcntl
+import os
+import signal
+import sys
+
+LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-switcher.lock")
+STEP = -1 if sys.argv[1:] == ["prev"] else 1
+# already open: move its pick along (Tab while Alt is still held). Checked before
+# loading GTK, so quick Tabs keep up.
+_lock = open(LOCK, "a+")
+try:
+    fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    try:
+        _lock.seek(0)
+        os.kill(int(_lock.read().strip()), signal.SIGUSR1 if STEP > 0 else signal.SIGUSR2)
+    except (ValueError, OSError):
+        pass
+    sys.exit(0)
+_lock.seek(0)
+_lock.truncate()
+_lock.write(str(os.getpid()))
+_lock.flush()
+
+import importlib.machinery  # noqa: E402
+import importlib.util  # noqa: E402
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+# the overview's helpers: theme colours, dithered icons, text, hyprctl
+_here = os.path.dirname(os.path.realpath(__file__))
+_loader = importlib.machinery.SourceFileLoader("ds_overview", os.path.join(_here, "overview"))
+_spec = importlib.util.spec_from_loader("ds_overview", _loader)
+ov = importlib.util.module_from_spec(_spec)
+_loader.exec_module(ov)
+
+TILE = 132         # px per window tile
+ICON = 64
+PAD = 22
+MAX_COLS = 6
+ALTS = (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Meta_L, Gdk.KEY_Meta_R)
+
+
+def windows():
+    """Mapped windows on normal workspaces, most recently focused first."""
+    out = [c for c in ov.hypr("clients") or []
+           if c.get("mapped") and not c.get("hidden") and c.get("workspace", {}).get("id", -1) > 0]
+    out.sort(key=lambda c: c.get("focusHistoryID", 99))
+    return out
+
+
+class Switcher(Gtk.Window):
+    def __init__(self, step):
+        super().__init__()
+        bg, fg = ov.theme()
+        self.bg, self.fg = ov.rgb(bg), ov.rgb(fg)
+        self.dim = ov.mix(self.bg, self.fg, 0.45)
+        self.pick_fill = ov.mix(self.bg, self.fg, 0.14)
+        self.icons = ov.Icons(self.fg)
+        self.wins = windows()
+        if not self.wins:
+            GLib.idle_add(Gtk.main_quit)
+            return
+        # Alt+Tab once goes to the previous window; Alt+Shift+Tab to the oldest
+        self.pick = (1 if step > 0 else -1) % len(self.wins) if len(self.wins) > 1 else 0
+        self.alt_seen = False
+        self.cols = min(len(self.wins), MAX_COLS)
+        self.rows = (len(self.wins) + self.cols - 1) // self.cols
+        self.text = ov.Overview.text.__get__(self)   # the overview's text drawing
+
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_namespace(self, "dithershell-switcher")
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        self.set_app_paintable(True)
+        self.set_size_request(self.cols * TILE + 2 * PAD + 16, self.rows * TILE + 2 * PAD + 16 + 34)
+        area = Gtk.DrawingArea()
+        area.connect("draw", self.draw)
+        self.add(area)
+        self.area = area
+        self.add_events(Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.KEY_RELEASE_MASK
+                        | Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("key-press-event", self.on_key)
+        self.connect("key-release-event", self.on_release)
+        self.connect("button-press-event", self.on_click)
+        self.show_all()
+        # let go of Alt before the box came up (a quick Alt+Tab): go straight away
+        if not os.environ.get("DS_SWITCHER_HOLD"):   # testing: stay open
+            GLib.timeout_add(350, self.check_alt)
+
+    # -- drawing -------------------------------------------------------------------
+    def draw(self, _w, cr):
+        w, h = self.get_allocated_width(), self.get_allocated_height()
+        cr.set_source_rgb(*self.bg)
+        cr.paint()
+        # double frame, like the lock screen box
+        cr.set_source_rgb(*self.fg)
+        cr.set_line_width(6)
+        cr.rectangle(3, 3, w - 6, h - 6)
+        cr.stroke()
+        cr.set_line_width(2)
+        cr.rectangle(13, 13, w - 26, h - 26)
+        cr.stroke()
+        x0, y0 = 8 + PAD, 8 + PAD
+        for i, c in enumerate(self.wins):
+            col, row = i % self.cols, i // self.cols
+            x, y = x0 + col * TILE, y0 + row * TILE
+            if i == self.pick:
+                cr.set_source_rgb(*self.pick_fill)
+                cr.rectangle(x + 4, y + 4, TILE - 8, TILE - 8)
+                cr.fill()
+                cr.set_source_rgb(*self.fg)
+                cr.set_line_width(2)
+                cr.rectangle(x + 5, y + 5, TILE - 10, TILE - 10)
+                cr.stroke()
+            icon = self.icons.get(c.get("class", ""), ICON)
+            ix, iy = x + (TILE - ICON) // 2, y + 18
+            if icon is not None:
+                cr.set_source_surface(icon, ix, iy)
+                cr.paint()
+            else:   # no icon: the first letter of the class
+                self.text(cr, (c.get("class") or "?")[:1].upper(), x + TILE / 2 - 12, iy + 6, 36, self.fg,
+                          bold=True)
+            name = c.get("class") or c.get("title") or ""
+            self.text(cr, name.split(".")[-1].lower(), x + 8, y + TILE - 38, 11,
+                      self.fg if i == self.pick else self.dim, width=TILE - 16)
+        # the picked window's title along the bottom
+        cur = self.wins[self.pick]
+        self.text(cr, "%s  ·  workspace %s" % (cur.get("title", ""), cur.get("workspace", {}).get("name", "")),
+                  8 + PAD, h - 8 - PAD - 26, 12, self.fg, width=w - 2 * PAD - 16)
+
+    # -- input ---------------------------------------------------------------------
+    def step(self, n):
+        self.pick = (self.pick + n) % len(self.wins)
+        self.area.queue_draw()
+        return False
+
+    def on_key(self, _w, ev):
+        k = ev.keyval
+        if k in ALTS:
+            self.alt_seen = True
+        if k == Gdk.KEY_Escape:
+            self.quit()
+        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            self.go()
+        elif k in (Gdk.KEY_Right, Gdk.KEY_Tab, Gdk.KEY_l):
+            self.step(1)
+        elif k in (Gdk.KEY_Left, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_h):
+            self.step(-1)
+        elif k == Gdk.KEY_Down:
+            self.step(self.cols)
+        elif k == Gdk.KEY_Up:
+            self.step(-self.cols)
+        return True
+
+    def on_release(self, _w, ev):
+        if ev.keyval in ALTS:
+            self.go()
+        return True
+
+    def check_alt(self):
+        mods = Gdk.Keymap.get_for_display(Gdk.Display.get_default()).get_modifier_state()
+        if not mods & Gdk.ModifierType.MOD1_MASK:
+            self.go()
+        return False
+
+    def on_click(self, _w, ev):
+        col = int((ev.x - 8 - PAD) // TILE)
+        row = int((ev.y - 8 - PAD) // TILE)
+        i = row * self.cols + col
+        if 0 <= col < self.cols and 0 <= i < len(self.wins):
+            self.pick = i
+            self.go()
+        return True
+
+    def go(self):
+        c = self.wins[self.pick]
+        ov.dispatch('hl.dsp.focus({ window = "address:%s" })' % c["address"])
+        self.quit()
+
+    def quit(self, *_):
+        Gtk.main_quit()
+        return False
+
+
+def main():
+    win = Switcher(STEP)
+    signal.signal(signal.SIGUSR1, lambda *_: GLib.idle_add(win.step, 1))
+    signal.signal(signal.SIGUSR2, lambda *_: GLib.idle_add(win.step, -1))
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: GLib.idle_add(win.quit))
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

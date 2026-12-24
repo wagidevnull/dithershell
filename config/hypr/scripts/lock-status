@@ -1,0 +1,19 @@
+#!/bin/sh
+# One line for the lock screen box: battery and weather, e.g. "󰁹 95%    󰖙 41°F".
+# Weather comes from the dashboard's cache (no network call while locked) and only
+# while weather is on (settings > dashboard). Prints nothing when there's neither.
+out=
+bat=$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1)
+if [ -n "$bat" ] && read -r pct < "$bat/capacity" 2>/dev/null; then
+    read -r st < "$bat/status" 2>/dev/null
+    case "$st" in
+        Charging) icon="󰂄" ;;
+        Full|"Not charging") icon="󰁹" ;;
+        *) i=$(( (pct + 5) / 10 )); [ "$i" -gt 10 ] && i=10
+           set -- 󰂎 󰁺 󰁻 󰁼 󰁽 󰁾 󰁿 󰂀 󰂁 󰂂 󰁹; shift "$i"; icon=$1 ;;
+    esac
+    out="$icon $pct%"
+fi
+w=$("$HOME/.config/hypr/scripts/dashboard" lockline 2>/dev/null)
+[ -n "$w" ] && out="${out:+$out    }$w"
+printf '%s\n' "$out"

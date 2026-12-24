@@ -935,7 +935,22 @@ class Panel(Gtk.Window):
         return True
 
 
+def lockline():
+    """'GLYPH 41°F' from the cached weather, for the lock screen; '' when off or unknown."""
+    if not weather_on():
+        return ""
+    try:
+        cur = json.load(open(WEATHER_CACHE)).get("current", {})
+        glyph, _ = wmo(cur.get("weather_code"), bool(cur.get("is_day", 1)))
+        return "%s %d°%s" % (glyph, round(cur["temperature_2m"]), weather_units().upper())
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "lockline":
+        print(lockline())
+        sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "weather":   # print the weather answer (for testing)
         print(json.dumps(fetch_weather(force="--now" in sys.argv), indent=1))
         sys.exit(0)

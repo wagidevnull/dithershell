@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Network speed on the bar (settings > bar > network speed).
+
+  netspeed          waybar: a JSON line every 2 seconds, down and up rates
+                    for the interface with the default route
+Hover: interface, address, Wi-Fi name, and what has gone through since boot.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from html import escape
+
+GLYPH = "<span font_family='Terminess Nerd Font' size='13.5pt'>%s</span>"
+DOWN, UP = "󰇚", "󰕒"
+EVERY = 2
+
+
+def side_bar():
+    conf = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
+    try:
+        return open(os.path.join(conf, "bar-position")).read().strip() in ("left", "right")
+    except OSError:
+        return False
+
+
+def default_iface():
+    """The interface the default route goes through, or None when offline."""
+    try:
+        with open("/proc/net/route") as f:
+            next(f)
+            for line in f:
+                cols = line.split()
+                if len(cols) > 2 and cols[1] == "00000000":
+                    return cols[0]
+    except OSError:
+        pass
+    return None
+
+
+def counters(iface):
+    """(received, sent) bytes so far on iface."""
+    try:
+        with open("/proc/net/dev") as f:
+            for line in f:
+                name, _, rest = line.partition(":")
+                if name.strip() == iface:
+                    cols = rest.split()
+                    return int(cols[0]), int(cols[8])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def rate(n):
+    """Bytes per second, at most 4 characters: 0K, 340K, 1.2M, 12M, 1.1G."""
+    if n < 1000 * 1000:
+        return "%dK" % round(n / 1000)
+    if n < 10 * 1000 * 1000:
+        return "%.1fM" % (n / 1e6)
+    if n < 1000 * 1000 * 1000:
+        return "%dM" % round(n / 1e6)
+    return "%.1fG" % (n / 1e9)
+
+
+def total(n):
+    for unit, size in (("GB", 1e9), ("MB", 1e6)):
+        if n >= size:
+            return "%.1f %s" % (n / size, unit)
+    return "%d KB" % (n / 1000)
+
+
+def address(iface):
+    out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", iface], capture_output=True,
+                         text=True).stdout.split()
+    return out[3].split("/")[0] if len(out) > 3 else ""
+
+
+def wifi_name(iface):
+    out = subprocess.run(["nmcli", "-t", "-g", "GENERAL.CONNECTION", "device", "show", iface],
+                         capture_output=True, text=True).stdout.strip()
+    return out
+
+
+def main():
+    side = side_bar()
+    last, last_t, info, info_t = None, 0.0, "", 0.0
+    while True:
+        iface = default_iface()
+        now = time.monotonic()
+        c = counters(iface) if iface else None
+        if not c:
+            out = {"text": GLYPH % "󰤮", "tooltip": "offline", "class": "offline"}
+            last = None
+        else:
+            if last and last[0] == iface:
+                dt = max(now - last_t, 0.1)
+                down, up = (c[0] - last[1][0]) / dt, (c[1] - last[1][1]) / dt
+            else:
+                down = up = 0
+            last, last_t = (iface, c), now
+            if now - info_t > 30 or not info:
+                name = wifi_name(iface) if iface.startswith("wl") else ""
+                info = "\n".join(x for x in (
+                    "<b>%s</b>" % escape(name) if name else "",
+                    escape(iface) + ("  " + address(iface) if address(iface) else ""),
+                ) if x)
+                info_t = now
+            tip = "%s\nsince boot: %s %s  %s %s" % (info, DOWN, total(c[0]), UP, total(c[1]))
+            if side:   # narrow: down over up
+                text = "%s\n%s" % (rate(max(down, 0)), rate(max(up, 0)))
+            else:
+                text = "%s %s %s %s" % (GLYPH % DOWN, rate(max(down, 0)).ljust(4),
+                                        GLYPH % UP, rate(max(up, 0)).ljust(4))
+            out = {"text": text, "tooltip": tip,
+                   "class": "busy" if max(down, up) > 1e6 else "idle"}
+        try:
+            print(json.dumps(out, ensure_ascii=False), flush=True)
+        except BrokenPipeError:
+            return
+        time.sleep(EVERY)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(0)

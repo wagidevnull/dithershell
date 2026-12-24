@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Keyboard layout on the bar, only when more than one is set up (input kb_layout = "us,de").
+
+  kblayout          waybar: a JSON line now and on each layout change
+  kblayout next     switch to the next layout (the bar's click)
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+
+GLYPH = "<span font_family='Terminess Nerd Font' size='13.5pt'>󰌌</span>"
+
+
+def hyprctl(*args):
+    return subprocess.run(["hyprctl", *args], capture_output=True, text=True).stdout
+
+
+def side_bar():
+    conf = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
+    try:
+        return open(os.path.join(conf, "bar-position")).read().strip() in ("left", "right")
+    except OSError:
+        return False
+
+
+def state():
+    try:
+        kbs = json.loads(hyprctl("devices", "-j") or "{}").get("keyboards", [])
+    except ValueError:
+        kbs = []
+    kb = next((k for k in kbs if k.get("main")), kbs[0] if kbs else None)
+    if not kb:
+        return None
+    layouts = [l.strip() for l in kb.get("layout", "").split(",") if l.strip()]
+    if len(layouts) < 2:
+        return None
+    i = kb.get("active_layout_index", 0)
+    code = layouts[i] if 0 <= i < len(layouts) else layouts[0]
+    return code, kb.get("active_keymap", code), layouts
+
+
+def line(side):
+    s = state()
+    if not s:
+        return {"text": ""}
+    code, name, layouts = s
+    text = code if side else "%s %s" % (GLYPH, code)
+    tip = "%s\n%s\nclick: next layout" % (name, "  ".join(layouts))
+    return {"text": text, "tooltip": tip}
+
+
+def main():
+    if sys.argv[1:] == ["next"]:
+        hyprctl("switchxkblayout", "all", "next")
+        return
+    side = side_bar()
+    print(json.dumps(line(side), ensure_ascii=False), flush=True)
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "hypr",
+                        os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket2.sock")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(path)
+    buf = b""
+    while True:
+        data = sock.recv(4096)
+        if not data:
+            return
+        buf += data
+        *events, buf = buf.split(b"\n")
+        if any(e.startswith((b"activelayout>>", b"configreloaded>>")) for e in events):
+            try:
+                print(json.dumps(line(side), ensure_ascii=False), flush=True)
+            except BrokenPipeError:
+                return
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, OSError):
+        sys.exit(0)

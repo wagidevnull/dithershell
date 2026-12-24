@@ -176,6 +176,10 @@ local start_module = bar_start ~= "off" and '"image#start", ' or ""
 -- center (the middle of the bar). On side bars it runs sideways: GTK turns text
 -- anticlockwise, so 90 reads bottom to top on the left bar, 270 top to bottom on the right.
 local title_center = read_first(home .. "/.config/dithershell/bar-title") == "center"
+-- network speed on the bar when ~/.config/dithershell/bar-netspeed exists (settings window > bar)
+local bar_net = io.open(home .. "/.config/dithershell/bar-netspeed", "r")
+if bar_net then bar_net:close() end
+local net_mod = bar_net and '"custom/netspeed", ' or ""
 local title_rotate = ({ left = 90, right = 270 })[bar_pos] or 0
 
 local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
@@ -197,8 +201,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false,
         "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
     },
-    "modules-right": ]] .. (bar_side and '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "tray", "custom/btbattery", "custom/battery", "clock"]'
-                                      or '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "tray", "custom/btbattery", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"tray", "custom/btbattery", "custom/battery", "clock"]'
+                                      or '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"tray", "custom/btbattery", "memory", "custom/battery", "custom/kernel", "clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
         "persistent-workspaces": { "*": ]] .. bar_ws .. [[ },
@@ -239,6 +243,19 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "signal": 9,
         "interval": 5,
         "on-click": "pkill -u $(id -u) -x rofi || ]] .. home .. [[/.config/hypr/scripts/notifications open"
+    },
+    "custom/netspeed": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/netspeed",
+        "return-type": "json",
+        "align": 0.5,
+        "justify": "center"
+    },
+    "custom/kblayout": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/kblayout",
+        "return-type": "json",
+        "align": 0.5,
+        "justify": "center",
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/kblayout next"
     },
     "custom/btbattery": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/bt-battery waybar",
@@ -368,6 +385,8 @@ window#waybar.empty #window { padding: 0; }
 #custom-timer { margin: 0 4px; padding: 0 6px; border-bottom: 2px solid @fg@; }
 #custom-timer.paused { opacity: 0.5; }
 #custom-btbattery { margin: 0 4px; padding: 0 4px; }
+#custom-netspeed, #custom-kblayout { margin: 0 4px; padding: 0 4px; }
+#custom-netspeed.idle { opacity: 0.6; }
 #custom-btbattery.low { background: @red@; color: @bg@; }
 #custom-record { background: @red@; color: @bg@; margin: 0 6px; padding: 0 6px; }
 #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { padding: 0 4px; margin: 0 4px; color: @yellow@;
@@ -398,7 +417,7 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
 #custom-battery { font-size: 12px; }
 #custom-record { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 11px; }
-#custom-notifications, #custom-updates, #custom-timer, #custom-btbattery { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }
+#custom-notifications, #custom-updates, #custom-timer, #custom-btbattery, #custom-netspeed, #custom-kblayout { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }
 #tray { margin: 8px 0; }
 #custom-battery, #clock { padding: 2px 0; margin: 6px 0; }
 #clock { margin-bottom: 10px; }
@@ -569,10 +588,34 @@ os.execute('[ -w /var/lib/dithershell/sddm ] && setsid -f ' .. home ..
     '/.local/bin/dithershell-sddm sync >/dev/null 2>&1')
 -- two layouts: dithershell-lock picks hyprlock-media.conf (a taller box, with what's
 -- playing under the password field) when something is playing as the screen locks
+-- a status line at the bottom of the box (scripts/lock-status: battery, weather) when
+-- there's a battery or weather is on; the box grows 34 px for it
+local has_bat = io.popen("ls -d /sys/class/power_supply/BAT* 2>/dev/null"):read("*l") ~= nil
+local status_row = has_bat or io.open(home .. "/.config/dithershell/off-weather") == nil
 local function lock_conf(media)
-    local at = media and { BOX = 260, INNER = 234, CLOCK = 65, DATE = 20, INPUT = -35 }
+    local at = media and { BOX = 260, INNER = 234, CLOCK = 65, DATE = 20, INPUT = -35, MEDIA_Y = -88 }
                       or { BOX = 220, INNER = 194, CLOCK = 45, DATE = 0, INPUT = -55 }
+    if status_row then
+        for _, k in ipairs({ "CLOCK", "DATE", "INPUT", "MEDIA_Y" }) do
+            if at[k] then at[k] = at[k] + 17 end
+        end
+        at.BOX, at.INNER = at.BOX + 34, at.INNER + 34
+        at.STATUS_Y = math.floor(-(at.INNER / 2) + 24)
+    end
     at.BG, at.FG, at.RED = rgba(c.bg), rgba(c.fg), rgba(c.red)
+    at.STATUS = status_row and ([[
+# battery and weather
+label {
+    text = cmd[update:60000] ]] .. home .. [[/.config/hypr/scripts/lock-status
+    color = ]] .. rgba(c.fg) .. [[
+
+    font_family = Terminess Nerd Font
+    font_size = 12
+    position = 0, ]] .. at.STATUS_Y .. [[
+
+    halign = center
+    valign = center
+}]]) or ""
     at.MEDIA = media and ([[
 # what's playing
 label {
@@ -581,7 +624,8 @@ label {
 
     font_family = Terminess Nerd Font
     font_size = 12
-    position = 0, -88
+    position = 0, ]] .. at.MEDIA_Y .. [[
+
     halign = center
     valign = center
 }]]) or ""
@@ -666,6 +710,7 @@ input-field {
     valign = center
 }
 @MEDIA@
+@STATUS@
 ]]):gsub("@(%u+)@", at) .. (lockfade and [[
 
 # the lockfade plugin fades the lock screen (as a dither); hyprlock's own fade would stack on it

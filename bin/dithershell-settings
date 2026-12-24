@@ -47,6 +47,7 @@ IDLE_STEPS = [("dim the screen", "", [0, 1, 2, 3, 5, 10, 15, 30], 0),
               ("screen off", "", [0, 1, 2, 3, 5, 10, 15, 20, 30, 60], 0),
               ("sleep", "", [0, 5, 10, 15, 20, 30, 45, 60, 120], 0)]
 OFF_WEATHER = os.path.join(CONF, "off-weather")
+BAR_NET = os.path.join(CONF, "bar-netspeed")   # network speed on the bar
 OFF_ART_DITHER = os.path.join(CONF, "off-art-dither")   # the dashboard's album art in full colour   # the dashboard's weather, off while this exists
 WEATHER_UNITS = os.path.join(CONF, "weather-units")
 UNITS = [("°C", "c"), ("°F", "f")]
@@ -581,6 +582,9 @@ class Settings(Gtk.ApplicationWindow):
         self.mark_bar_position()
         self.sub_heading(page, "clock")
         self.switch_row(page, "12-hour clock", "bar and lock screen", os.path.exists(CLOCK12), self.on_clock12)
+        self.sub_heading(page, "right side")
+        self.switch_row(page, "network speed", "down and up, for the connection in use",
+                        os.path.exists(BAR_NET), lambda sw, st: self.flag_bar_setting(sw, st, BAR_NET))
         self.sub_heading(page, "window title")
         self.choice_row(page, "title position", "on side bars it runs sideways", [label for label, _ in TITLE_POS],
                         1 if read_first(BAR_TITLE) == "center" else 0,
@@ -694,8 +698,11 @@ class Settings(Gtk.ApplicationWindow):
         self.load_about_art()
         repo = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
         head = run("git", "-C", repo, "log", "-1", "--format=%h  %cd", "--date=format:%d %b %Y")
-        self.item_row(page, "version", head or "not a git checkout")
+        self.version_row = self.item_row(page, "version", head or "not a git checkout")
         self.update_note = self.item_row(page, "updates", "not checked", [("check", self.check_updates)])
+        self.pull_button = Gtk.Button(label="pull", valign=Gtk.Align.CENTER, visible=False)
+        self.pull_button.connect("clicked", lambda _b: self.pull_updates())
+        self.update_note.append(self.pull_button)
         self.about_repo = repo
         self.about_theme = self.item_row(page, "theme", self.theme_name or "")
         try:
@@ -766,8 +773,40 @@ class Settings(Gtk.ApplicationWindow):
                 return "no upstream branch to compare with"
             if n == "0":
                 return "up to date"
-            return "%s new on GitHub: git pull in %s" % (n, repo.replace(HOME, "~"))
-        self.work(check, lambda r: note.set_text(str(r)))
+            return "%s new on GitHub" % n
+
+        def done(r):
+            note.set_text(str(r))
+            self.pull_button.set_visible(str(r).endswith("new on GitHub"))
+        self.work(check, done)
+
+    def pull_updates(self):
+        note = self.update_note.get_first_child().get_last_child()
+        note.set_text("pulling")
+        self.pull_button.set_visible(False)
+        repo = self.about_repo
+
+        def pull():
+            r = subprocess.run(["git", "-C", repo, "pull", "--ff-only", "-q"], capture_output=True,
+                               text=True, timeout=120)
+            if r.returncode != 0:
+                if "local changes" in r.stderr or "overwritten" in r.stderr:
+                    return "you have local changes in %s: pull there by hand" % repo.replace(HOME, "~")
+                return "pull failed: " + (r.stderr.strip().splitlines() or ["?"])[-1]
+            # configs are links into the repo; install.sh adds links for new files (its
+            # questions are skipped with no terminal). Then Hyprland reloads, the bar restarts.
+            subprocess.run([os.path.join(repo, "install.sh")], stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=60)
+            subprocess.run(["hyprctl", "reload"], capture_output=True, timeout=10)
+            subprocess.run(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("~/.config/hypr/scripts/restart-bar")'],
+                           capture_output=True, timeout=10)
+            return "updated. Reopen this window to see changes here"
+        self.work(pull, lambda r: (note.set_text(str(r)), self.refresh_version())[0])
+
+    def refresh_version(self):
+        head = run("git", "-C", self.about_repo, "log", "-1", "--format=%h  %cd", "--date=format:%d %b %Y")
+        if head:
+            self.version_row.get_first_child().get_last_child().set_text(head)
 
     def on_nav(self, _lb, row):
         if not row:
@@ -1545,6 +1584,8 @@ class Settings(Gtk.ApplicationWindow):
         except OSError:
             return True
         self.weather_opts.set_visible(state)
+        # the lock screen box has a row for the weather: look.lua rebuilds it
+        self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
         return False
 
     def write_file(self, path, value):
@@ -1750,6 +1791,20 @@ class Settings(Gtk.ApplicationWindow):
                 b.add_css_class("ds-current")
             else:
                 b.remove_css_class("ds-current")
+
+    def flag_bar_setting(self, sw, state, path):
+        """A bar option that is on while its file exists; the bar is rebuilt."""
+        try:
+            if state:
+                os.makedirs(CONF, exist_ok=True)
+                open(path, "w").close()
+            elif os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            return True
+        self.show_state(sw, os.path.exists(path))
+        self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
+        return True
 
     def on_clock12(self, sw, state):
         try:

@@ -35,6 +35,10 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   another workspace to move it there, middle-click to close it.
 - The bell on the bar lists notifications you missed. The box shows how many
   package updates are waiting; click it to update in a terminal.
+- Network speed can go on the bar (settings > bar). With more than one keyboard
+  layout set up, the bar shows the current one; click it to switch.
+- The lock screen shows the battery and the weather under the password field.
+- The about page in settings checks GitHub for a newer dithershell and can pull it.
 - `dithershell-settings`, `/settings` in the launcher, or the button left of the
   workspaces opens the settings
   window: theme, wallpaper, bar, night light, Wi-Fi, Bluetooth, audio, displays,
@@ -43,6 +47,8 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   the keybind list, `/overview` for the workspaces. `=` starts a sum: `=12*7`.
 - `/timer 25` starts a 25-minute timer on the bar (`/timer` alone: a pomodoro,
   `/timer stop` ends it). Click it to pause, right-click to stop.
+- Also in the launcher: `/clip`, `/emoji`, `/pick` (colour), `/shot`, `/record`
+  (`/record sound` with audio), `/lock` and `/session`.
 
 | Key | Does |
 | --- | --- |
@@ -51,6 +57,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 | Super+Q | close window (or the open menu) |
 | Super+L | lock |
 | Super+Tab | workspace overview |
+| Alt+Tab | window switcher (hold Alt, tap Tab, let go) |
 | Super+V / Super+Period | clipboard / emoji |
 | Print, Super+Shift+S | screenshot, region screenshot (click the notification to draw on it) |
 | Ctrl+Alt+Delete | session menu |
