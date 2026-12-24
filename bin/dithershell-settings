@@ -48,6 +48,7 @@ IDLE_STEPS = [("dim the screen", "", [0, 1, 2, 3, 5, 10, 15, 30], 0),
               ("sleep", "", [0, 5, 10, 15, 20, 30, 45, 60, 120], 0)]
 OFF_WEATHER = os.path.join(CONF, "off-weather")
 BAR_NET = os.path.join(CONF, "bar-netspeed")   # network speed on the bar
+WIDGETS_FILE = os.path.join(CONF, "widgets")    # desktop widgets (scripts/widgets)
 OFF_ART_DITHER = os.path.join(CONF, "off-art-dither")   # the dashboard's album art in full colour   # the dashboard's weather, off while this exists
 WEATHER_UNITS = os.path.join(CONF, "weather-units")
 UNITS = [("°C", "c"), ("°F", "f")]
@@ -171,6 +172,8 @@ popover contents, popover > arrow { background: %(bg)s; color: %(fg)s; border: 2
 togglebutton:checked, button:checked { background: %(fg)s; color: %(bg)s; }
 .ds-note { opacity: 0.6; font-size: 13px; }
 button { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; border-radius: 0; box-shadow: none; padding: 4px 14px; }
+*:focus-visible { outline: 2px dashed %(fg)s; outline-offset: -6px; }
+button:focus-visible:hover { outline-color: %(bg)s; }
 button:hover { background: %(fg)s; color: %(bg)s; }
 switch { background: %(dark)s; border: 2px solid %(fg)s; border-radius: 0; min-height: 22px; }
 switch:checked { background: %(fg)s; }
@@ -581,7 +584,7 @@ class Settings(Gtk.ApplicationWindow):
         page.append(self.bar_note)
         self.mark_bar_position()
         self.sub_heading(page, "clock")
-        self.switch_row(page, "12-hour clock", "bar and lock screen", os.path.exists(CLOCK12), self.on_clock12)
+        self.switch_row(page, "12-hour clock", "bar, lock screen and clock widget", os.path.exists(CLOCK12), self.on_clock12)
         self.sub_heading(page, "right side")
         self.switch_row(page, "network speed", "down and up, for the connection in use",
                         os.path.exists(BAR_NET), lambda sw, st: self.flag_bar_setting(sw, st, BAR_NET))
@@ -613,6 +616,16 @@ class Settings(Gtk.ApplicationWindow):
         units = read_first(WEATHER_UNITS) or ("f" if os.environ.get("LANG", "").startswith("en_US") else "c")
         self.choice_row(self.weather_opts, "units", "", [label for label, _ in UNITS],
                         1 if units == "f" else 0, lambda i: self.write_file(WEATHER_UNITS, UNITS[i][1]))
+
+        page = self.page("widgets", "widgets", "on the desktop, under the windows")
+        conf = self.read_widgets()
+        self.item_row(page, "edit widgets", "add, move and remove them. Also /widgets in the launcher.",
+                      [("edit", lambda: launch(SCRIPTS + "/widgets", "edit"))])
+        styles = [("framed", "framed"), ("dithered", "dithered"), ("bare", "bare")]
+        cur = conf.get("style") if conf.get("style") in [v for _, v in styles] else "framed"
+        self.choice_row(page, "default style", "for widgets not given their own in the editor",
+                        [label for label, _ in styles], [v for _, v in styles].index(cur),
+                        lambda i: self.set_widget_style(styles[i][1]))
 
         page = self.page("qt", "qt theme", "style, fonts and icons for Qt apps")
         self.button_row(page, "open qt6ct", lambda *_: launch("qt6ct"))
@@ -1805,6 +1818,25 @@ class Settings(Gtk.ApplicationWindow):
         self.show_state(sw, os.path.exists(path))
         self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
         return True
+
+    def read_widgets(self):
+        try:
+            conf = json.load(open(WIDGETS_FILE))
+            return conf if isinstance(conf, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def write_widgets(self, conf):
+        os.makedirs(CONF, exist_ok=True)
+        with open(WIDGETS_FILE + ".tmp", "w") as f:
+            json.dump(conf, f, indent=1)
+        os.replace(WIDGETS_FILE + ".tmp", WIDGETS_FILE)
+        run(SCRIPTS + "/widgets", "reload")
+
+    def set_widget_style(self, style):
+        conf = self.read_widgets()
+        conf["style"] = style
+        self.write_widgets(conf)
 
     def on_clock12(self, sw, state):
         try:

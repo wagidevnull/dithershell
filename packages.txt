@@ -29,6 +29,7 @@ figlet
 grim
 slurp
 satty
+cava
 wl-clipboard
 cliphist
 ydotool

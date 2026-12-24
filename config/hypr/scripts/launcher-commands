@@ -7,6 +7,7 @@
 #   /settings    the dithershell settings window
 #   /keys        keybind list
 #   /overview    workspace overview
+#   /widgets     the desktop widget editor
 #   /timer N     an N-minute timer (also 90s, 1h30m); /timer alone: pomodoro; /timer stop
 #   /clip        clipboard history
 #   /emoji       emoji picker
@@ -28,6 +29,7 @@ case "$cmd" in
     /settings) setsid -f dithershell-settings >/dev/null 2>&1 ;;
     /keys) setsid -f "$scripts/keybinds" >/dev/null 2>&1 ;;
     /overview) setsid -f "$scripts/overview" >/dev/null 2>&1 ;;
+    /widgets) later "$scripts/widgets edit" ;;
     /timer|/pomodoro) "$scripts/timer" pomodoro >/dev/null 2>&1 ;;
     "/timer "*) "$scripts/timer" ${cmd#/timer } >/dev/null 2>&1 ;;
     /clip) later 'cliphist list | rofi -dmenu -p clipboard -display-columns 2 | cliphist decode | wl-copy' ;;

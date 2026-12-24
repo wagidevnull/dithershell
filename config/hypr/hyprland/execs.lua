@@ -23,6 +23,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("sleep 1 && ~/.config/hypr/scripts/nightlight start") -- unless switched off
     hl.exec_cmd("~/.config/hypr/scripts/theme-auto")  -- light/dark by time, when switched on
     hl.exec_cmd("~/.config/hypr/scripts/wallpaper-slideshow")  -- when switched on
+    hl.exec_cmd("~/.config/hypr/scripts/widgets")  -- desktop widgets, when any are on
 
     -- volume / brightness popup (hidden until a key changes one; scripts/osd)
     hl.exec_cmd("~/.config/hypr/scripts/osd-popup")

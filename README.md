@@ -38,6 +38,10 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 - Network speed can go on the bar (settings > bar). With more than one keyboard
   layout set up, the bar shows the current one; click it to switch.
 - The lock screen shows the battery and the weather under the password field.
+- Desktop widgets: clock, weather, system, now playing and a visualizer, as many
+  of each as you like. `/widgets` (or settings > widgets) opens the editor to add,
+  move, resize and set up each one. Outside the editor they stay put and clicks go
+  through them. A visualizer can run the full width of the screen, bars up or down.
 - The about page in settings checks GitHub for a newer dithershell and can pull it.
 - `dithershell-settings`, `/settings` in the launcher, or the button left of the
   workspaces opens the settings

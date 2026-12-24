@@ -1,0 +1,1099 @@
+#!/usr/bin/env python3
+"""Desktop widgets: clocks, weather, system stats, what's playing and an audio
+visualizer, drawn on the desktop under the windows in the theme's two colours.
+
+    widgets          run (from login); shows the widgets you've added, none at first
+    widgets edit     open the widget editor (or close it): add, move and remove widgets
+    widgets reload   re-read the settings (the settings window sends this)
+
+Widgets are locked in place, and clicks go through them, until the editor is open.
+In the editor your windows are veiled, a toolbar adds widgets (as many of each as you
+like), you drag them about, and the x in a corner takes one away. Esc or "done" ends it.
+
+Settings: ~/.config/dithershell/widgets (JSON):
+    {"style": "framed" | "dithered", "items": [{"kind": "clock", "x": 48, "y": 48}, ...]}
+"""
+import datetime as dt
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
+SETTINGS = os.environ.get("DS_WIDGETS_SETTINGS") or os.path.join(CONF, "widgets")   # (testing: another file)
+LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-widgets.lock")
+
+if sys.argv[1:] in (["reload"], ["edit"]):
+    try:
+        os.kill(int(open(LOCK).read().strip()), signal.SIGUSR1 if sys.argv[1] == "reload" else signal.SIGUSR2)
+    except (OSError, ValueError):
+        if sys.argv[1] == "edit":   # not running yet: start it in the editor
+            os.execv(sys.executable, [sys.executable, os.path.realpath(__file__), "--edit"])
+    sys.exit(0)
+
+_lock = open(LOCK, "a+")
+try:
+    fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)   # already running
+_lock.seek(0)
+_lock.truncate()
+_lock.write(str(os.getpid()))
+_lock.flush()
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+gi.require_version("PangoCairo", "1.0")
+gi.require_version("Pango", "1.0")
+import cairo  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell, Pango, PangoCairo  # noqa: E402
+
+# the dashboard's helpers: weather, stats, now playing, album art
+_here = os.path.dirname(os.path.realpath(__file__))
+_loader = importlib.machinery.SourceFileLoader("ds_dashboard", os.path.join(_here, "dashboard"))
+_spec = importlib.util.spec_from_loader("ds_dashboard", _loader)
+dash = importlib.util.module_from_spec(_spec)
+_loader.exec_module(dash)
+
+FONT = "Terminess Nerd Font"
+CELL = 2
+PAD = 22
+CLOSE = 22      # px: the boxes in a widget's corners in the editor
+SNAP = 16       # px from a screen edge that a widget snaps to it
+STYLES = ["framed", "dithered", "bare"]
+KIND_NAMES = [("clock", "clock"), ("weather", "weather"), ("system", "system"),
+              ("media", "now playing"), ("visualizer", "visualizer")]
+
+
+def read_settings():
+    """{"style": ..., "items": [...]}; the first format ({"clock": [x, y], ...}) is read too."""
+    try:
+        s = json.load(open(SETTINGS))
+    except (OSError, ValueError):
+        s = {}
+    if not isinstance(s, dict):
+        s = {}
+    items = s.get("items")
+    if not isinstance(items, list):
+        items = [{"kind": k, "x": v[0], "y": v[1]} for k, v in s.items()
+                 if k in dict(KIND_NAMES) and isinstance(v, list) and len(v) == 2]
+    items = [i for i in items if isinstance(i, dict) and i.get("kind") in dict(KIND_NAMES)]
+    return {"style": s.get("style") if s.get("style") in STYLES else "framed", "items": items}
+
+
+def write_settings(s):
+    os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+    with open(SETTINGS + ".tmp", "w") as f:
+        json.dump(s, f, indent=1)
+    os.replace(SETTINGS + ".tmp", SETTINGS)
+
+
+SOLID = [False]   # dithered style: no dimmed text (it would blur into the veil)
+
+
+def text(cr, s, x, y, size, alpha=1.0, bold=False, width=None):
+    """Draw s with its top left at x, y (white, alpha for dim text); returns (w, h)."""
+    layout = PangoCairo.create_layout(cr)
+    layout.set_font_description(Pango.FontDescription.from_string(
+        "%s %s %d" % (FONT, "Bold" if bold else "", size)))
+    layout.set_text(s, -1)
+    if width:
+        layout.set_width(int(width * Pango.SCALE))
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+    cr.set_source_rgba(1, 1, 1, 1.0 if SOLID[0] else alpha)
+    cr.move_to(x, y)
+    PangoCairo.show_layout(cr, layout)
+    return layout.get_pixel_size()
+
+
+def dither_text(cr, s, x, y, size, cell=3):
+    """Big text in cells: solid at the top, breaking into a Bayer dither at the bottom
+    (like the dithershell title). Returns (w, h)."""
+    probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1))
+    layout = PangoCairo.create_layout(probe)
+    layout.set_font_description(Pango.FontDescription.from_string("%s Bold %d" % (FONT, size)))
+    layout.set_text(s, -1)
+    ink, _ = layout.get_pixel_extents()
+    w, h = ink.width + 4, ink.height + 4
+    surf = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+    c2 = cairo.Context(surf)
+    c2.move_to(2 - ink.x, 2 - ink.y)
+    PangoCairo.show_layout(c2, layout)
+    surf.flush()
+    data, stride = surf.get_data(), surf.get_stride()
+    cr.set_source_rgb(1, 1, 1)
+    for cy in range(h // cell):
+        t = (cy * cell) / h
+        density = 1.0 if t < 0.5 else 1.0 - 0.6 * (t - 0.5) / 0.5
+        for cx in range(w // cell):
+            if data[(cy * cell + cell // 2) * stride + cx * cell + cell // 2] > 110 and dash.bayer(cx, cy) < density:
+                cr.rectangle(x + cx * cell, y + cy * cell, cell, cell)
+    cr.fill()
+    return w, h
+
+
+def level_bar(cr, x, y, w, h, level):
+    cols, rows = w // CELL, h // CELL
+    filled = round(cols * max(0.0, min(1.0, level)))
+    cr.set_source_rgb(1, 1, 1)
+    for cy in range(rows):
+        for cx in range(cols):
+            if cx < filled or dash.bayer(cx, cy) < 0.12:
+                cr.rectangle(x + cx * CELL, y + cy * CELL, CELL, CELL)
+    cr.fill()
+
+
+def veil_pattern(colour, share):
+    tile = cairo.ImageSurface(cairo.FORMAT_ARGB32, 8 * CELL, 8 * CELL)
+    tc = cairo.Context(tile)
+    tc.set_source_rgb(*colour)
+    for y in range(8):
+        for x in range(8):
+            if dash.bayer(x, y) < share:
+                tc.rectangle(x * CELL, y * CELL, CELL, CELL)
+    tc.fill()
+    pat = cairo.SurfacePattern(tile)
+    pat.set_extend(cairo.EXTEND_REPEAT)
+    return pat
+
+
+class Widget(Gtk.Window):
+    """One widget: a layer surface on the desktop. Subclasses fill content(cr) and
+    return its size; it is drawn in white and coloured through a mask."""
+    every = 2000   # ms between refreshes
+
+    def __init__(self, app, item):
+        super().__init__()
+        self.app = app
+        self.item = item
+        self.rec, self.size, self.extra = None, (10, 10), None
+        self.press = None
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.BOTTOM)
+        GtkLayerShell.set_namespace(self, "dithershell-widget")
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.TOP, True)
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.LEFT, True)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
+        self.place()
+        screen = self.get_screen()
+        if screen.get_rgba_visual():
+            self.set_visual(screen.get_rgba_visual())
+        self.set_app_paintable(True)
+        self.area = Gtk.DrawingArea()
+        self.area.connect("draw", self.draw)
+        self.add(self.area)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                        | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.connect("button-press-event", self.on_press)
+        self.connect("button-release-event", self.on_release)
+        self.connect("motion-notify-event", self.on_motion)
+        self.connect("realize", lambda *_: self.set_editing(self.app.editing))
+        self.connect("size-allocate", lambda *_: self.set_editing(self.app.editing))
+        self.render()
+        self.timer = GLib.timeout_add(self.every, self.tick)
+
+    def place(self):
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.LEFT, max(0, int(self.item.get("x", 0))))
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.TOP, max(0, int(self.item.get("y", 0))))
+
+    def set_editing(self, on):
+        """Locked: clicks pass through to the desktop. Editing: above the veil, movable."""
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY if on else GtkLayerShell.Layer.BOTTOM)
+        win = self.get_window()
+        if win is not None:
+            full = cairo.Region(cairo.RectangleInt(0, 0, 10000, 10000))
+            win.input_shape_combine_region(full if on else cairo.Region(), 0, 0)
+            win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "grab") if on else None)
+        self.area.queue_draw()
+
+    def remove(self):
+        GLib.source_remove(self.timer)
+        self.destroy()
+
+    # -- drawing -------------------------------------------------------------------
+    def visible_now(self):
+        return True
+
+    def content(self, cr):
+        return 10, 10
+
+    def tick(self):
+        self.render()
+        return True
+
+    # -- per widget: style and size ---------------------------------------------------
+    def style(self):
+        st = self.item.get("style")
+        return st if st in STYLES else self.app.style
+
+    def pad(self):
+        return 2 if self.style() == "bare" else PAD   # bare: just room for the outline
+
+    def scale(self):
+        try:
+            return max(0.5, min(4.0, float(self.item.get("scale", 1))))
+        except (TypeError, ValueError):
+            return 1.0
+
+    def render(self):
+        if not self.visible_now() and not self.app.editing:
+            self.hide()
+            return
+        SOLID[0] = self.style() != "framed"   # no dimmed text over the wallpaper
+        rec = cairo.RecordingSurface(cairo.CONTENT_COLOR_ALPHA, None)
+        self.extra = None
+        size = self.content(cairo.Context(rec))
+        self.rec = rec
+        sc, pad = self.scale(), self.pad()
+        want = (round((size[0] + 2 * pad) * sc), round((size[1] + 2 * pad) * sc))
+        if want != self.size:
+            self.size = want
+            self.area.set_size_request(*want)
+            self.resize(1, 1)
+        if not self.get_visible():
+            self.show_all()
+        self.area.queue_draw()
+
+    def draw(self, _w, cr):
+        bg, fg = self.app.bg, self.app.fg
+        aw, ah = self.area.get_allocated_width(), self.area.get_allocated_height()
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.save()
+        sc, pad, style = self.scale(), self.pad(), self.style()
+        cr.scale(sc, sc)
+        w, h = aw / sc, ah / sc
+        if style == "framed":
+            cr.set_source_rgb(*bg)
+            cr.rectangle(0, 0, w, h)
+            cr.fill()
+            cr.set_source_rgb(*fg)
+            cr.set_line_width(4)
+            cr.rectangle(2, 2, w - 4, h - 4)
+            cr.stroke()
+            cr.set_line_width(2)
+            cr.rectangle(9, 9, w - 18, h - 18)
+            cr.stroke()
+        elif self.rec is not None:
+            if style == "dithered":
+                # the wallpaper shows through a Bayer veil in the background colour
+                cr.save()
+                cr.identity_matrix()     # the veil's cells stay 2 px at any size
+                cr.set_source(self.app.veil)
+                cr.rectangle(0, 0, aw, ah)
+                cr.fill()
+                cr.restore()
+            # a solid outline round the text, so it reads over any wallpaper
+            cr.set_source_rgb(*bg)
+            for dx in (-2, 0, 2):
+                for dy in (-2, 0, 2):
+                    if dx or dy:
+                        cr.mask_surface(self.rec, pad + dx, pad + dy)
+        if self.rec is not None:
+            cr.set_source_rgb(*fg)
+            cr.mask_surface(self.rec, pad, pad)
+        if self.extra is not None:   # a full-colour album cover
+            pb, x, y = self.extra
+            Gdk.cairo_set_source_pixbuf(cr, pb, pad + x, pad + y)
+            cr.paint()
+        cr.restore()
+        if self.app.editing:
+            self.draw_handles(cr, aw, ah, bg, fg)
+        return True
+
+    def draw_handles(self, cr, w, h, bg, fg):
+        """The editor's marks: a dashed edge (solid when picked); top right the x,
+        bottom right the size handle."""
+        cr.set_source_rgb(*fg)
+        picked = self.app.selected is self
+        cr.set_line_width(4 if picked else 2)
+        if not picked:
+            cr.set_dash([6, 4])
+        cr.rectangle(2, 2, w - 4, h - 4)
+        cr.stroke()
+        cr.set_dash([])
+        for x, y in ((w - CLOSE, 0), (w - CLOSE, h - CLOSE)):
+            cr.set_source_rgb(*fg)
+            cr.rectangle(x, y, CLOSE, CLOSE)
+            cr.fill()
+        cr.set_source_rgb(*bg)
+        cr.set_line_width(2)
+        m = 7
+        cr.move_to(w - CLOSE + m, m)          # x
+        cr.line_to(w - m, CLOSE - m)
+        cr.move_to(w - m, m)
+        cr.line_to(w - CLOSE + m, CLOSE - m)
+        for i in (0, 5, 10):                  # size: three diagonal lines
+            cr.move_to(w - 5 - i, h - 4)
+            cr.line_to(w - 4, h - 5 - i)
+        cr.stroke()
+
+    # -- moving, sizing, styling (editor only) ---------------------------------------
+    def on_press(self, _w, ev):
+        if not self.app.editing:
+            return False
+        w, h = self.area.get_allocated_width(), self.area.get_allocated_height()
+        top, right = ev.y <= CLOSE, ev.x >= w - CLOSE
+        if ev.button == 1 and top and right:
+            self.app.remove(self)
+            return True
+        self.app.select(self)
+        if ev.button == 3:
+            self.app.toolbar.show_settings(True)
+        elif ev.button == 1 and right and ev.y >= h - CLOSE:
+            self.press = ("size", ev.x, ev.y, w, h, self.scale(), self.content_size())
+        elif ev.button == 1:
+            self.press = ("move", ev.x, ev.y)
+        return True
+
+    def content_size(self):
+        pad = self.pad()
+        return self.size[0] / self.scale() - 2 * pad, self.size[1] / self.scale() - 2 * pad
+
+    def on_motion(self, _w, ev):
+        if not self.press:
+            return True
+        area = self.app.usable()
+        if self.press[0] == "move":
+            # the surface moves with the pointer, so the press point stays where it was
+            x = self.item.get("x", 0) + ev.x - self.press[1]
+            y = self.item.get("y", 0) + ev.y - self.press[2]
+            w, h = self.size
+            # snap to the edges of the screen (inside the bar)
+            x = 0 if x < SNAP else area[0] - w if abs(x + w - area[0]) < SNAP else x
+            y = 0 if y < SNAP else area[1] - h if abs(y + h - area[1]) < SNAP else y
+            # and stay on the screen
+            x, y = min(x, area[0] - w), min(y, area[1] - h)
+            self.item["x"], self.item["y"] = max(0, int(x)), max(0, int(y))
+            self.place()
+        else:
+            _, px, py, w0, h0, sc0, (cw, ch) = self.press
+            nw, nh = max(60, w0 + ev.x - px), max(40, h0 + ev.y - py)
+            # snap the far edges to the screen's
+            if abs(self.item.get("x", 0) + nw - area[0]) < SNAP:
+                nw = area[0] - self.item.get("x", 0)
+            if abs(self.item.get("y", 0) + nh - area[1]) < SNAP:
+                nh = area[1] - self.item.get("y", 0)
+            self.resize_to(nw, nh, w0, h0, sc0)
+            self.render()
+        return True
+
+    def set_style(self, style):
+        old = self.pad()
+        self.item["style"] = style
+        self.restyled(old - self.pad())
+        self.size = None
+        self.render()
+
+    def restyled(self, grow):
+        """The style changed and with it the padding (by -grow on each side)."""
+
+    # per kind: (key, title, [(value, label), ...], default) for the settings drop-down
+    options = []
+
+    def resize_to(self, nw, nh, w0, h0, sc0):
+        """Most widgets grow and shrink as a whole (the larger of the two stretches)."""
+        self.item["scale"] = round(max(0.5, min(4.0, sc0 * max(nw / w0, nh / h0))), 2)
+
+    def on_release(self, _w, ev):
+        if self.press and ev.button == 1:
+            self.press = None
+            self.app.save()
+            if self.app.toolbar:
+                self.app.toolbar.place()
+        return True
+
+
+class Clock(Widget):
+    every = 1000
+    options = [("date", "date", [(True, "show"), (False, "hide")], True)]
+
+    def content(self, cr):
+        now = dt.datetime.now()
+        twelve = os.path.exists(os.path.join(CONF, "clock-12h"))
+        t = now.strftime("%-I:%M" if twelve else "%H:%M")
+        w, h = dither_text(cr, t, 0, 0, 64)
+        if not self.item.get("date", True):
+            return w, h
+        line = now.strftime("%A, %B %-d").lower() + (now.strftime("  %p").lower() if twelve else "")
+        lw, lh = text(cr, line, 2, h + 10, 14, 0.8)
+        return max(w, lw + 2), h + 10 + lh
+
+    def tick(self):
+        key = time.strftime("%H:%M %d")
+        if key != getattr(self, "shown", None):
+            self.shown = key
+            self.render()
+        return True
+
+
+class Weather(Widget):
+    every = 60000
+    options = [("days", "forecast", [(True, "show"), (False, "hide")], True)]
+
+    def __init__(self, app, item):
+        self.data = None
+        self.fetched = 0
+        super().__init__(app, item)
+        self.fetch()
+
+    def visible_now(self):
+        return dash.weather_on()
+
+    def fetch(self):
+        def go():
+            data = dash.fetch_weather()
+            GLib.idle_add(self.got, data)
+        threading.Thread(target=go, daemon=True).start()
+
+    def got(self, data):
+        self.data, self.fetched = data, time.time()
+        self.render()
+        return False
+
+    def tick(self):
+        if time.time() - self.fetched > 900:
+            self.fetch()
+        return True
+
+    def content(self, cr):
+        data = self.data
+        if not dash.weather_on():   # shown only in the editor
+            w, h = text(cr, "weather", 0, 0, 14)
+            w2, h2 = text(cr, "off in settings > dashboard", 0, h + 4, 12, 0.6)
+            return max(w, w2), h + 4 + h2
+        if not data or "current" not in data:
+            w, h = text(cr, "weather", 0, 0, 14)
+            w2, h2 = text(cr, "loading" if data is None else "no answer", 0, h + 4, 12, 0.6)
+            return max(w, w2, 180), h + 4 + h2
+        unit = "°" + ("F" if data.get("_units") == "f" else "C")
+        cur = data["current"]
+        glyph, words = dash.wmo(cur.get("weather_code"), cur.get("is_day", 1) == 1)
+        _, gh = text(cr, glyph, 0, -6, 40)
+        gw = 56   # the glyph's own width comes back too small: a fixed column
+        tw, th = text(cr, "%d%s" % (round(cur.get("temperature_2m", 0)), unit), gw + 14, 0, 26, bold=True)
+        fw, fh = text(cr, "feels %d°  %s" % (round(cur.get("apparent_temperature", 0)), words),
+                      gw + 16, th + 2, 12, 0.7)
+        y = max(gh - 6, th + 2 + fh) + 12
+        width = max(gw + 14 + tw, gw + 16 + fw)
+        daily = data.get("daily", {})
+        days = daily.get("time", []) if self.item.get("days", True) else []
+        for i in range(0, min(4, len(days))):
+            name = "today" if i == 0 else dt.date.fromisoformat(days[i]).strftime("%a").lower()
+            g, _ = dash.wmo(daily["weather_code"][i])
+            text(cr, name, 0, y, 12, 0.7)
+            text(cr, g, 60, y - 2, 14)
+            lw, lh = text(cr, "%d° / %d°" % (round(daily["temperature_2m_max"][i]),
+                                             round(daily["temperature_2m_min"][i])), 90, y, 12)
+            width = max(width, 90 + lw)
+            y += lh + 4
+        return max(width, 200), y
+
+
+class System(Widget):
+    every = 2000
+
+    def __init__(self, app, item):
+        self.cpu_last, self.cpu_pct = dash.cpu_times(), 0.0
+        super().__init__(app, item)
+
+    def content(self, cr):
+        now = dash.cpu_times()
+        if now and self.cpu_last and now[0] - self.cpu_last[0] > 0:
+            self.cpu_pct = 100 * (1 - (now[1] - self.cpu_last[1]) / (now[0] - self.cpu_last[0]))
+        self.cpu_last = now
+        rows = [("cpu", self.cpu_pct / 100, "%d%%" % round(self.cpu_pct))]
+        mem = dash.memory()
+        if mem:
+            rows.append(("memory", mem[0] / mem[1], "%.1f/%.0fG" % mem))
+        d = dash.disk()
+        if d:
+            rows.append(("disk", d[0] / d[1], "%.0f/%.0fG" % d))
+        b = dash.battery()
+        if b:
+            mark = {"Charging": "+", "Discharging": "-", "Full": "✓"}.get(b[1], "")
+            rows.append(("battery", b[0] / 100, "%s%d%%" % (mark, b[0])))
+        t = dash.cpu_temp()
+        if t is not None:
+            rows.append(("temp", (t - 30) / 70, "%d°C" % round(t)))
+        y = 0
+        for name, level, value in rows:
+            _, lh = text(cr, name, 0, y, 12, 0.7)
+            level_bar(cr, 74, y + lh // 2 - 5, 140, 10, level)
+            text(cr, value, 226, y, 12)
+            y += lh + 8
+        _, lh = text(cr, "up " + dash.uptime(), 0, y, 12, 0.7)
+        return 300, y + lh
+
+
+class Media(Widget):
+    every = 2000
+    ART = 96
+
+    def __init__(self, app, item):
+        self.info, self.art_url, self.art = None, "", None
+        super().__init__(app, item)
+
+    def visible_now(self):
+        self.info = info = dash.player()
+        url = info["mpris:artUrl"] if info else ""
+        if info and not url and info["title"] and info["artist"]:
+            url = "lookup:" + info["artist"] + "\n" + info["title"]
+        if url != self.art_url:
+            self.art_url, self.art = url, None
+            if url:
+                threading.Thread(target=self.load_art, args=(url,), daemon=True).start()
+        return bool(info)
+
+    def load_art(self, url):
+        if url.startswith("lookup:"):
+            artist, title = url[7:].split("\n", 1)
+            found = dash.lookup_cover(artist, title)
+            path = dash.art_file(found) if found else None
+        else:
+            path = dash.art_file(url)
+        art = None
+        if path:
+            art = dash.dither_art(path, self.ART // CELL) if dash.art_dithered() else dash.plain_art(path, self.ART)
+        GLib.idle_add(self.got_art, url, art)
+
+    def got_art(self, url, art):
+        if url == self.art_url:
+            self.art = art
+            self.render()
+        return False
+
+    def content(self, cr):
+        info, a = self.info, self.ART
+        if not info:   # nothing playing: shown only in the editor
+            info = {"title": "now playing", "artist": "nothing playing", "album": "", "playerName": "",
+                    "position": "0", "mpris:length": "0", "status": ""}
+        if isinstance(self.art, GdkPixbuf.Pixbuf):
+            self.extra = (self.art, 0, 0)
+        elif self.art:
+            cr.set_source_rgb(1, 1, 1)
+            for y, row in enumerate(self.art):
+                for x, on in enumerate(row):
+                    if on:
+                        cr.rectangle(x * CELL, y * CELL, CELL, CELL)
+            cr.fill()
+        else:
+            cr.set_source_rgb(1, 1, 1)
+            cr.set_line_width(2)
+            cr.rectangle(1, 1, a - 2, a - 2)
+            cr.stroke()
+            text(cr, "󰝚", a / 2 - 16, a / 2 - 22, 28)
+        x, width = a + 16, 220
+        _, h1 = text(cr, info["title"] or "unknown", x, 4, 14, bold=True, width=width)
+        _, h2 = text(cr, info["artist"], x, 4 + h1 + 2, 12, width=width)
+        text(cr, info["album"] or info["playerName"], x, 4 + h1 + h2 + 4, 12, 0.6, width=width)
+        try:
+            done = int(info["position"]) / max(int(info["mpris:length"]), 1)
+        except ValueError:
+            done = 0
+        level_bar(cr, x, a - 26, width, 6, done)
+        state = "󰏤" if info["status"] == "Playing" else "󰐊"
+        text(cr, "%s  %s / %s" % (state, dash.clock(info["position"]), dash.clock(info["mpris:length"])),
+             x, a - 16, 11, 0.7)
+        return x + width, a
+
+
+class Cava:
+    """One cava per channel mode, shared by the visualizers set to it: BARS levels
+    (0..1), read in a thread. mono: one channel, bass on the left. stereo: cava's
+    mirrored layout, left channel on the left half, bass in the middle."""
+    BARS = 96
+
+    def __init__(self, mode="mono"):
+        self.mode = mode
+        self.levels = [0.0] * self.BARS
+        self.proc = None
+        self.users = 0
+
+    def start(self):
+        self.users += 1
+        if self.proc is not None:
+            return
+        conf = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-cava-%s.conf" % self.mode)
+        with open(conf, "w") as f:
+            channels = "channels = mono\nmono_option = average\n" if self.mode == "mono" else "channels = stereo\n"
+            f.write("[general]\nbars = %d\nframerate = 30\n[output]\nmethod = raw\n"
+                    "raw_target = /dev/stdout\ndata_format = ascii\nascii_max_range = 1000\n%s"
+                    "bar_delimiter = 59\nframe_delimiter = 10\n[smoothing]\nnoise_reduction = 60\n"
+                    % (self.BARS, channels))
+
+        def die_with_parent():   # cava goes when this program goes, however it ends
+            import ctypes
+            ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)   # PR_SET_PDEATHSIG
+        try:
+            self.proc = subprocess.Popen(["cava", "-p", conf], stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, preexec_fn=die_with_parent)
+        except OSError:
+            self.proc = None
+            return
+        threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
+
+    def read(self, proc):
+        for line in proc.stdout:
+            try:
+                vals = [int(v) / 1000 for v in line.decode().strip().rstrip(";").split(";")]
+            except ValueError:
+                continue
+            if len(vals) == self.BARS:
+                self.levels = vals
+
+    def stop(self):
+        self.users = max(0, self.users - 1)
+        if self.users == 0 and self.proc is not None:
+            self.proc.terminate()
+            self.proc = None
+            self.levels = [0.0] * self.BARS
+
+
+class Visualizer(Widget):
+    """Bars for the sound that's playing. Its width and height are free (the size
+    handle stretches it, to the full width of the screen if you like); wider ones get
+    more bars."""
+    every = 33
+    options = [("dir", "bars grow", [("up", "up"), ("down", "down"), ("both", "both ways")], "up"),
+               ("bars", "bars", [(0, "auto"), (16, "16"), (32, "32"), (48, "48"), (64, "64"), (96, "96")], 0),
+               ("channels", "channels", [("mono", "mono"), ("stereo", "stereo")], "mono"),
+               ("silent", "when quiet", [("show", "show"), ("hide", "hide")], "show")]
+
+    def __init__(self, app, item):
+        self.cava = app.cava_for(item.get("channels", "mono"))
+        self.cava.start()
+        self.shown = None
+        super().__init__(app, item)
+
+    def remove(self):
+        self.cava.stop()
+        super().remove()
+
+    def scale(self):
+        return 1.0
+
+    def pad(self):
+        return 0 if self.style() == "bare" else PAD   # bare bars run to the very edge
+
+    def dims(self):
+        try:
+            return max(60, int(self.item.get("w", 320))), max(24, int(self.item.get("h", 80)))
+        except (TypeError, ValueError):
+            return 320, 80
+
+    def bars(self):
+        try:
+            n = int(self.item.get("bars", 0))
+        except (TypeError, ValueError):
+            n = 0
+        if n > 0:      # a set number (fewer if it's too narrow for them)
+            return max(4, min(n, Cava.BARS, self.dims()[0] // 4))
+        return max(8, min(Cava.BARS, self.dims()[0] // 12))
+
+    def visible_now(self):
+        """Hidden while nothing makes a sound, if set to (after a couple of quiet seconds)."""
+        if self.item.get("silent", "show") != "hide":
+            return True
+        if any(v > 0.01 for v in self.cava.levels):
+            self.loud_at = time.time()
+        return time.time() - getattr(self, "loud_at", 0) < 2
+
+    def tick(self):
+        src, n = self.cava.levels, self.bars()
+        rows = self.dims()[1] // CELL
+        # cava's bars, grouped down to this widget's count
+        levels = [round(max(src[i * len(src) // n:(i + 1) * len(src) // n] or [0]) * rows) for i in range(n)]
+        if not self.visible_now() and not self.app.editing:
+            if self.get_visible():
+                self.hide()
+            return True
+        if levels != self.shown or not self.get_visible():
+            self.shown = levels
+            self.render()
+        return True
+
+    def restyled(self, grow):
+        # keep the outside size (a full-width one stays full width)
+        w, h = self.dims()
+        self.item["w"], self.item["h"] = w + 2 * grow, h + 2 * grow
+        self.shown = None
+
+    def resize_to(self, nw, nh, w0, h0, sc0):
+        pad = self.pad()
+        self.item["w"], self.item["h"] = int(nw - 2 * pad), int(nh - 2 * pad)
+        self.shown = None
+
+    def content(self, cr):
+        W, H = self.dims()
+        n = self.bars()
+        if not self.shown or len(self.shown) != n:
+            self.shown = [0] * n
+        gap = max(2, round(W / n * 0.2))
+        col = (W + gap) / n             # px per bar and its gap; the last bar ends at W
+        rows = H // CELL
+        way = self.item.get("dir", "up")
+        cr.set_source_rgb(1, 1, 1)
+        for i, lv in enumerate(self.shown):
+            lv = max(1, min(rows, lv))
+            x = round(i * col)
+            bw = round((i + 1) * col) - x - gap
+            if way == "both":
+                lv = max(1, lv // 2)
+            # one solid block per bar
+            if way == "down":
+                cr.rectangle(x, 0, bw, lv * CELL)
+            elif way == "both":
+                cr.rectangle(x, (rows // 2 - lv) * CELL, bw, 2 * lv * CELL)
+            else:
+                cr.rectangle(x, (rows - lv) * CELL, bw, lv * CELL)
+        cr.fill()
+        return W, H
+
+
+KINDS = {"clock": Clock, "weather": Weather, "system": System, "media": Media, "visualizer": Visualizer}
+
+
+class Veil(Gtk.Window):
+    """In the editor: the desktop covered (windows too) by a dither in the background colour."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.TOP)
+        GtkLayerShell.set_namespace(self, "dithershell-widget-editor")
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                     GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(self, edge, True)
+        GtkLayerShell.set_exclusive_zone(self, -1)
+        screen = self.get_screen()
+        if screen.get_rgba_visual():
+            self.set_visual(screen.get_rgba_visual())
+        self.set_app_paintable(True)
+        self.connect("draw", self.draw)
+        self.show_all()
+
+    def draw(self, _w, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.set_source(veil_pattern(self.app.bg, 0.9))
+        cr.paint()
+        return True
+
+
+class Toolbar(Gtk.Window):
+    """The editor's controls, at the top of the screen: a kind of widget, + to add
+    one, and settings for the widget picked on the desktop (picking one sets the kind)."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.syncing = False
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_namespace(self, "dithershell-widget-editor")
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.TOP, True)
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.TOP, 24)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        self.css = Gtk.CssProvider()
+        self.style_css()
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.get_style_context().add_class("tools")
+        box.set_size_request(520, -1)
+        self.add(box)
+
+        row = Gtk.Box(spacing=8)
+        self.pick = Gtk.ComboBoxText()
+        self.pick.set_hexpand(True)
+        for _kind, title in KIND_NAMES:
+            self.pick.append_text(title)
+        self.pick.set_active(0)
+        row.pack_start(self.pick, True, True, 0)
+        add = Gtk.Button(label="+")
+        add.set_tooltip_text("add one of these")
+        add.connect("clicked", lambda _b: self.app.add(KIND_NAMES[max(0, self.pick.get_active())][0]))
+        row.pack_start(add, False, False, 0)
+        self.gear = Gtk.ToggleButton(label="settings")
+        self.gear.connect("toggled", lambda b: self.show_settings(b.get_active()))
+        row.pack_start(self.gear, False, False, 0)
+        done = Gtk.Button(label="done")
+        done.connect("clicked", lambda _b: self.app.set_editing(False))
+        row.pack_start(done, False, False, 0)
+        box.pack_start(row, False, False, 0)
+
+        self.opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.NONE)
+        self.revealer.add(self.opts)
+        box.pack_start(self.revealer, False, False, 0)
+
+        note = Gtk.Label(label="click a widget for its settings. drag to move, corner to resize", xalign=0)
+        note.get_style_context().add_class("dim")
+        box.pack_start(note, False, False, 0)
+        self.connect("key-press-event", self.on_key)
+        self.show_all()
+        self.sync()
+
+    def style_css(self):
+        hexs = ["#%02x%02x%02x" % tuple(round(v * 255) for v in c) for c in (self.app.bg, self.app.fg)]
+        self.css.load_from_data((
+            "* { border-radius: 0; }"
+            "window { background: %(bg)s; }"
+            ".tools { padding: 18px 22px; border: 4px double %(fg)s; }"
+            "label { color: %(fg)s; font-family: '%(font)s'; font-size: 15px; }"
+            ".dim { opacity: 0.6; font-size: 13px; }"
+            "button, combobox button { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s;"
+            "  border-radius: 0; box-shadow: none; text-shadow: none; padding: 0 10px; min-height: 28px;"
+            "  font-family: '%(font)s'; font-size: 15px; }"
+            "button label, combobox button label { color: inherit; }"
+            "button:hover, button:checked, button.on { background: %(fg)s; color: %(bg)s; }"
+            "combobox arrow { color: inherit; }"
+            "menu, .menu { background: %(bg)s; border: 2px solid %(fg)s; padding: 2px; }"
+            "menuitem { color: %(fg)s; padding: 4px 12px; font-family: '%(font)s'; font-size: 15px; }"
+            "menuitem label { color: inherit; }"
+            "menuitem:hover { background: %(fg)s; color: %(bg)s; }"
+            "separator { background: %(fg)s; min-height: 2px; margin: 4px 0; }"
+            % dict(bg=hexs[0], fg=hexs[1], font=FONT)).encode())
+
+    def place(self):
+        """At the top of the screen, or the bottom while the picked widget is up there."""
+        w = self.app.selected
+        low = w is not None and w.item.get("y", 0) < self.app.usable()[1] / 3
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.TOP, not low)
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.BOTTOM, low)
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.TOP, 24)
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 24)
+
+    def sync(self):
+        """After widgets come, go or are picked: the kind follows the picked widget."""
+        self.place()
+        w = self.app.selected
+        if w is not None:
+            kinds = [k for k, _ in KIND_NAMES]
+            self.pick.set_active(kinds.index(w.item["kind"]))
+        self.gear.set_sensitive(w is not None)
+        if w is None:
+            self.gear.set_active(False)
+        self.build_opts()
+
+    def show_settings(self, on):
+        if self.gear.get_active() != on:
+            self.gear.set_active(on)     # comes back here through "toggled"
+            return
+        self.revealer.set_reveal_child(on and self.app.selected is not None)
+        self.resize(1, 1)
+
+    def choice(self, title, choices, current, cb):
+        """A row: title, then one button per choice (the current one filled)."""
+        row = Gtk.Box(spacing=8)
+        lab = Gtk.Label(label=title, xalign=0)
+        lab.set_size_request(110, -1)
+        row.pack_start(lab, False, False, 0)
+        for value, label in choices:
+            b = Gtk.Button(label=label)
+            if value == current:
+                b.get_style_context().add_class("on")
+            b.connect("clicked", lambda _b, v=value: (cb(v), self.build_opts()))
+            row.pack_start(b, False, False, 0)
+        self.opts.pack_start(row, False, False, 0)
+
+    def build_opts(self):
+        for child in self.opts.get_children():
+            self.opts.remove(child)
+        w = self.app.selected
+        if w is None:
+            return
+        self.opts.pack_start(Gtk.Separator(), False, False, 0)
+        self.choice("style", [(st, st) for st in STYLES], w.style(),
+                    lambda v: (w.set_style(v), self.app.save()))
+        for key, title, choices, default in w.options:
+            self.choice(title, choices, w.item.get(key, default),
+                        lambda v, k=key: self.app.set_option(w, k, v))
+        bottom = Gtk.Box(spacing=8)
+        rm = Gtk.Button(label="remove")
+        rm.connect("clicked", lambda _b: self.app.remove(w))
+        bottom.pack_end(rm, False, False, 0)
+        self.opts.pack_start(bottom, False, False, 0)
+        self.opts.show_all()
+        self.revealer.set_reveal_child(self.gear.get_active())
+        self.resize(1, 1)
+
+    def show_style(self):
+        self.sync()
+
+    def on_key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            self.app.set_editing(False)
+            return True
+        return False
+
+
+class App:
+    def __init__(self, edit=False):
+        self.widgets = []      # Widget windows, in the settings' order
+        self.editing = False
+        self.selected = None   # the widget picked in the editor
+        self.veil_win = self.toolbar = None
+        self.cavas = {}        # channel mode -> Cava
+        self.theme_key = self.theme_stamp()
+        self.load_theme()
+        self.reload()
+        GLib.timeout_add(3000, self.watch_theme)
+        if edit:   # once the widgets are on screen, or their layer change is lost
+            GLib.timeout_add(400, self.set_editing, True)
+
+    def load_theme(self):
+        bg, fg = dash.theme()
+        self.bg, self.fg = dash.rgb(bg), dash.rgb(fg)
+        self.veil = veil_pattern(self.bg, 0.82)
+
+    def theme_stamp(self):
+        path = os.path.join(CONF, "theme.lua")
+        try:
+            return os.stat(path).st_mtime, os.path.realpath(path)
+        except OSError:
+            return None
+
+    def watch_theme(self):
+        key = self.theme_stamp()
+        if key != self.theme_key:
+            self.theme_key = key
+            self.load_theme()
+            for w in self.widgets:
+                w.area.queue_draw()
+            if self.toolbar:
+                self.toolbar.style_css()
+            if self.veil_win:
+                self.veil_win.queue_draw()
+        return True
+
+    def reload(self):
+        s = read_settings()
+        self.style = s["style"]
+        for w in self.widgets:
+            w.remove()
+        self.selected = None
+        self.widgets = [KINDS[i["kind"]](self, i) for i in s["items"]]
+        if self.toolbar:
+            self.toolbar.show_style()
+        return False
+
+    def save(self):
+        write_settings({"style": self.style, "items": [w.item for w in self.widgets]})
+
+    def usable(self):
+        """(width, height) widgets have on the focused monitor: inside the bar."""
+        if getattr(self, "_usable", None) and time.time() - self._usable[0] < 5:
+            return self._usable[1]
+        try:
+            mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True,
+                                             text=True, timeout=2).stdout)
+            m = next((m for m in mons if m.get("focused")), mons[0])
+            sc = m.get("scale", 1) or 1
+            w, h = round(m["width"] / sc), round(m["height"] / sc)
+            if m.get("transform", 0) % 2:
+                w, h = h, w
+            l, t, r, b = (m.get("reserved") or [0, 0, 0, 0])[:4]
+            area = (w - l - r, h - t - b)
+        except (subprocess.SubprocessError, ValueError, KeyError, IndexError, StopIteration):
+            area = (1920, 1080)
+        self._usable = (time.time(), area)
+        return area
+
+    # -- the editor ------------------------------------------------------------------
+    def set_editing(self, on):
+        if on == self.editing:
+            return False
+        self.editing = on
+        if on:
+            self.selected = self.widgets[0] if self.widgets else None
+            self.veil_win = Veil(self)
+            self.toolbar = Toolbar(self)
+        else:
+            for win in (self.toolbar, self.veil_win):
+                if win:
+                    win.destroy()
+            self.toolbar = self.veil_win = None
+            self.save()
+        for w in self.widgets:
+            w.set_editing(on)
+            w.render()
+        return False
+
+    def add(self, kind):
+        # a new one near the middle, stepped so several don't land on top of each other
+        mon = Gdk.Display.get_default().get_monitor(0).get_geometry()
+        n = len(self.widgets) % 8
+        item = {"kind": kind, "x": mon.width // 2 - 160 + 28 * n, "y": mon.height // 2 - 60 + 28 * n}
+        w = KINDS[kind](self, item)
+        self.widgets.append(w)
+        w.set_editing(True)
+        self.select(w)
+        self.save()
+
+    def remove(self, widget):
+        if widget in self.widgets:
+            self.widgets.remove(widget)
+            widget.remove()
+            if self.selected is widget:
+                self.selected = self.widgets[-1] if self.widgets else None
+                if self.selected:
+                    self.selected.area.queue_draw()
+            if self.toolbar:
+                self.toolbar.sync()
+            self.save()
+
+    def select(self, widget):
+        old, self.selected = self.selected, widget
+        for w in (old, widget):
+            if w is not None and w in self.widgets:
+                w.area.queue_draw()
+        if self.toolbar and old is not widget:
+            self.toolbar.sync()
+
+    def cava_for(self, mode):
+        mode = mode if mode in ("mono", "stereo") else "mono"
+        return self.cavas.setdefault(mode, Cava(mode))
+
+    def set_option(self, widget, key, value):
+        if key == "channels" and isinstance(widget, Visualizer):
+            widget.cava.stop()
+            widget.cava = self.cava_for(value)
+            widget.cava.start()
+        widget.item[key] = value
+        widget.size = None
+        if isinstance(widget, Visualizer):
+            widget.shown = None
+        widget.render()
+        self.save()
+
+
+def main():
+    app = App(edit="--edit" in sys.argv)
+    signal.signal(signal.SIGUSR1, lambda *_: GLib.idle_add(app.reload))
+    signal.signal(signal.SIGUSR2, lambda *_: GLib.idle_add(app.set_editing, not app.editing))
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: GLib.idle_add(Gtk.main_quit))
+    Gtk.main()
+    for cava in app.cavas.values():
+        if cava.proc is not None:
+            cava.proc.terminate()
+
+
+if __name__ == "__main__":
+    main()
