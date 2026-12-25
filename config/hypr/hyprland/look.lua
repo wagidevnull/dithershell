@@ -159,6 +159,11 @@ end
 local bar_ws = tonumber(read_first(home .. "/.config/dithershell/bar-workspaces") or "")
 if not bar_ws or bar_ws < 1 or bar_ws > 10 then bar_ws = 9 end
 bar_ws = math.floor(bar_ws)
+-- the same workspaces 1..N on every screen's bar ("*": N would number a second screen's
+-- set N+1..2N, which clashes with the 11-20, 21-30 workspace groups)
+local ws_names = {}
+for i = 1, bar_ws do ws_names[#ws_names + 1] = '"' .. i .. '": []' end
+local ws_persistent = table.concat(ws_names, ", ")
 
 -- start button left of the workspaces (opens the settings window): ~/.config/dithershell/bar-start
 -- = d (the d of the logo, default), distro (this distro's logo) or off. Drawn in the
@@ -209,7 +214,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
                                       or '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "memory", "custom/battery", ' .. kernel_mod .. '"clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}",
-        "persistent-workspaces": { "*": ]] .. bar_ws .. [[ },
+        "persistent-workspaces": { ]] .. ws_persistent .. [[ },
+        "all-outputs": true,
         "on-scroll-up": "hyprctl dispatch workspace e-1",
         "on-scroll-down": "hyprctl dispatch workspace e+1"
     },
@@ -389,6 +395,8 @@ tooltip label { color: @fg@; }
 #workspaces button:not(.empty) { background: @dark@; }
 #workspaces button.active { background: @blue@; color: @bg@; }
 #workspaces button.urgent { background: @red@; color: @bg@; }
+/* shown on another screen right now */
+#workspaces button.visible:not(.active) { box-shadow: inset 0 -2px @blue@; }
 #workspaces button:hover { background: @dark@; color: @fg@; box-shadow: none; }
 #workspaces button.active:hover { background: @blue@; color: @bg@; }
 
@@ -788,3 +796,11 @@ hl.on("hyprland.start", function()
     hl.exec_cmd(home .. "/.local/bin/dithershell-dither login")   -- fades build in / dissolve out as a dither
     hl.exec_cmd(home .. "/.local/bin/dithershell-lockfade login") -- lock screen too (rebuilds after Hyprland updates)
 end)
+
+-- waybar's workspaces go blank when a screen is plugged in or out: restart the bar once
+-- the new layout has settled (restart-bar takes one restart at a time)
+local function bar_after_hotplug()
+    hl.exec_cmd("sleep 1; " .. home .. "/.config/hypr/scripts/restart-bar")
+end
+hl.on("monitor.added", bar_after_hotplug)
+hl.on("monitor.removed", bar_after_hotplug)
