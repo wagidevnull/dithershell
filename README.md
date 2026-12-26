@@ -39,6 +39,9 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   package updates are waiting; click it to update in a terminal.
 - Network speed can go on the bar (settings > bar). With more than one keyboard
   layout set up, the bar shows the current one; click it to switch.
+- Click the bar's Wi-Fi or Bluetooth box for a small menu: turn it on or off, and
+  pick a network (with the password, if it needs one) or a paired device.
+  Right-click opens that page in settings.
 - The lock screen shows the battery and the weather under the password field.
 - Desktop widgets: a clock (digital or analog), weather, system, now playing, a
   visualizer and any terminal program (fastfetch, lavat, cmatrix), as many of each

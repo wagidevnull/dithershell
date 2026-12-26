@@ -1,0 +1,641 @@
+#!/usr/bin/env python3
+"""The small menus for the bar's wifi and bluetooth boxes, by the box you clicked.
+
+    bar-popup wifi        on/off, the networks in range: click one to connect
+    bar-popup bluetooth   on/off, your paired devices: click one to connect or disconnect;
+                          scan finds ones nearby, click one to pair it
+
+"more" opens the settings page. Esc, a second click on the box, or moving the
+pointer away for a moment closes it.
+DS_BAR_POPUP_DRYRUN=1 prints the commands it would run instead of running them
+(for testing: nothing gets switched off).
+"""
+import fcntl
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+MODE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("wifi", "bluetooth") else None
+DRY = bool(os.environ.get("DS_BAR_POPUP_DRYRUN"))
+WIDTH = 360
+GAP = 8
+LEAVE = 900     # ms the pointer may be away before it closes
+FIRST = 8000    # ms to reach it after it opens
+FONT = "Terminess Nerd Font"
+
+if MODE is None:
+    print(__doc__.strip())
+    sys.exit(2)
+
+# one popup at a time: a second click on the same box closes it, a click on the other
+# box swaps it
+LOCK = os.path.join(RUN, "dithershell-bar-popup")
+try:
+    with open(LOCK) as f:
+        pid, mode = f.read().split()
+    os.kill(int(pid), signal.SIGTERM)
+    if mode == MODE:
+        sys.exit(0)
+    time.sleep(0.05)
+except (OSError, ValueError):
+    pass
+_lock = open(LOCK + ".lock", "a+")
+try:
+    fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    for _ in range(20):   # the one it replaced takes a moment to go
+        time.sleep(0.05)
+        try:
+            fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            pass
+    else:
+        sys.exit(0)
+with open(LOCK, "w") as f:
+    f.write("%d %s" % (os.getpid(), MODE))
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+
+def run(*cmd, timeout=20):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def act(*cmd, timeout=30):
+    """Run a command that changes something; (ok, message)."""
+    if DRY:
+        print("would run:", " ".join(cmd), flush=True)
+        time.sleep(0.5)
+        return True, ""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "timed out"
+    msg = (r.stderr or r.stdout).strip().splitlines()
+    return r.returncode == 0, (msg[-1] if msg else "")
+
+
+def theme():
+    out = subprocess.run(
+        ["lua", "-e", 'local c = dofile(os.getenv("T")).colors print(c.bg) print(c.fg)'],
+        capture_output=True, text=True, env={**os.environ, "T": CONF + "/theme.lua"}).stdout.split()
+    return out[:2] if len(out) >= 2 else ["#1b2230", "#d8ceb3"]
+
+
+def bar_position():
+    try:
+        v = open(CONF + "/bar-position").read().strip()
+    except OSError:
+        v = ""
+    return v if v in ("top", "left", "right") else "bottom"
+
+
+def cursor():
+    try:
+        c = json.loads(run("hyprctl", "cursorpos", "-j"))
+        return int(c["x"]), int(c["y"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def monitor():
+    """The focused monitor's position and size (logical px)."""
+    try:
+        for m in json.loads(run("hyprctl", "monitors", "-j")):
+            if m.get("focused"):
+                sc = m.get("scale") or 1
+                return m["x"], m["y"], round(m["width"] / sc), round(m["height"] / sc)
+    except (ValueError, KeyError, TypeError):
+        pass
+    return 0, 0, 1920, 1080
+
+
+def nmcli_rows(*args):
+    """nmcli -t output split into fields (colons inside values are escaped as \\:)."""
+    out = run("nmcli", "-t", "-e", "yes", *args)
+    rows = []
+    for line in out.splitlines():
+        fields, cur, esc = [], "", False
+        for ch in line:
+            if esc:
+                cur += ch
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == ":":
+                fields.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        fields.append(cur)
+        rows.append(fields)
+    return rows
+
+
+def signal_bars(pct):
+    return "▂▄▆█"[:max(1, min(4, (pct + 24) // 25))].ljust(4, " ")
+
+
+# --- what there is -------------------------------------------------------------------
+
+def wifi_state(rescan=False):
+    if rescan:
+        run("nmcli", "dev", "wifi", "rescan", timeout=10)
+        time.sleep(1.5)
+    on = run("nmcli", "radio", "wifi") == "enabled"
+    wired = [f[0] for f in nmcli_rows("-f", "NAME,TYPE,DEVICE", "con", "show", "--active")
+             if len(f) > 2 and "ethernet" in f[1]]
+    nets = {}
+    if on:
+        for f in nmcli_rows("-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"):
+            if len(f) < 4 or not f[1]:
+                continue
+            inuse, ssid, sig, sec = f[0] == "*", f[1], int(f[2] or 0), f[3]
+            old = nets.get(ssid)
+            if not old or inuse or sig > old["signal"]:
+                nets[ssid] = dict(ssid=ssid, inuse=inuse or (old or {}).get("inuse", False), signal=sig,
+                                  secure=bool(sec and sec != "--"))
+    saved = {f[0] for f in nmcli_rows("-f", "NAME,TYPE", "con", "show") if len(f) > 1 and "wireless" in f[1]}
+    nets = sorted(nets.values(), key=lambda n: (not n["inuse"], n["ssid"] not in saved, -n["signal"]))
+    return dict(on=on, wired=wired, nets=nets[:12], saved=saved)
+
+
+def bt_state():
+    """The adapter, paired devices, and ones found nearby by a scan (BlueZ over D-Bus:
+    one call for everything)."""
+    from gi.repository import Gio
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        reply = bus.call_sync("org.bluez", "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                              None, GLib.VariantType("(a{oa{sa{sv}}})"), Gio.DBusCallFlags.NONE, 3000, None)
+        objs = reply.unpack()[0]
+    except GLib.Error:
+        objs = {}
+    adapters = [i["org.bluez.Adapter1"] for i in objs.values() if "org.bluez.Adapter1" in i]
+    if not adapters:
+        return dict(adapter=False, on=False, devs=[], nearby=[])
+    devs, nearby = [], []
+    for ifaces in objs.values():
+        d = ifaces.get("org.bluez.Device1")
+        if not d:
+            continue
+        name = d.get("Alias") or d.get("Name") or ""
+        bat = ifaces.get("org.bluez.Battery1", {}).get("Percentage")
+        dev = dict(mac=d.get("Address", ""), name=name, connected=bool(d.get("Connected")),
+                   battery="" if bat is None else str(bat))
+        if d.get("Paired"):
+            devs.append(dev)
+        elif d.get("Name") and "RSSI" in d:   # seen just now, with a real name (not just an address)
+            dev["rssi"] = d["RSSI"]
+            nearby.append(dev)
+    devs.sort(key=lambda d: (not d["connected"], d["name"].lower()))
+    nearby.sort(key=lambda d: -d["rssi"])
+    # watches and the like change address now and then: one entry a name, the strongest
+    seen = {d["name"] for d in devs}
+    nearby = [d for d in nearby if not (d["name"] in seen or seen.add(d["name"]))]
+    for d in nearby:   # sorted by it already; leaving it in would make every look "changed"
+        d.pop("rssi")
+    return dict(adapter=True, on=any(a.get("Powered") for a in adapters), devs=devs, nearby=nearby[:8])
+
+
+def bt_pair(mac):
+    """Pair, trust and connect (devices that ask for a code aren't handled here)."""
+    if DRY:
+        print("would pair, trust and connect", mac, flush=True)
+        time.sleep(0.5)
+        return True, ""
+    try:
+        r = subprocess.run(["bluetoothctl", "--agent", "NoInputNoOutput", "--timeout", "25", "pair", mac],
+                           capture_output=True, text=True, timeout=40)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "timed out"
+    if "Pairing successful" not in r.stdout:
+        return False, "pairing failed. one that shows a code needs settings > bluetooth"
+    subprocess.run(["bluetoothctl", "trust", mac], capture_output=True)
+    subprocess.run(["bluetoothctl", "--timeout", "15", "connect", mac], capture_output=True)
+    return True, ""
+
+
+# --- the popup -----------------------------------------------------------------------
+
+class Popup(Gtk.Window):
+    def __init__(self):
+        super().__init__()
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "dithershell-bar-popup")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.ON_DEMAND)
+        self.place()
+        self.set_size_request(WIDTH, -1)
+
+        bg, fg = theme()
+        css = Gtk.CssProvider()
+        css.load_from_data(("""
+            * { font-family: '%(font)s'; font-size: 15px; color: %(fg)s; border-radius: 0;
+                box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }
+            window { background: %(bg)s; border: 2px solid %(fg)s; }
+            .frame { border: 2px solid %(fg)s; margin: 4px; padding: 10px 12px 12px; }
+            .title { font-weight: bold; font-size: 17px; }
+            .note { opacity: 0.7; font-size: 13px; }
+            button { background: %(bg)s; border: 2px solid %(fg)s; padding: 3px 10px; min-height: 0; }
+            button:hover, button.on { background: %(fg)s; }
+            button:hover label, button.on label { color: %(bg)s; }
+            button.row { border-color: transparent; padding: 4px 6px; }
+            button.row:hover { border-color: %(fg)s; }
+            button.row.on { border-color: %(fg)s; }
+            button:disabled { opacity: 0.5; }
+            entry { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; padding: 2px 6px;
+                    min-height: 26px; caret-color: %(fg)s; }
+            entry selection { background: %(fg)s; color: %(bg)s; }
+            separator { background: %(fg)s; min-height: 2px; margin: 6px 0; }
+            *:focus-visible { outline: 2px dashed %(fg)s; outline-offset: -5px; }
+        """ % dict(bg=bg, fg=fg, font=FONT)).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        frame.get_style_context().add_class("frame")
+        self.add(frame)
+        head = Gtk.Box(spacing=8)
+        title = Gtk.Label(label="wi-fi" if MODE == "wifi" else "bluetooth", xalign=0)
+        title.get_style_context().add_class("title")
+        head.pack_start(title, True, True, 0)
+        self.power = Gtk.Button(label="…")
+        self.power.connect("clicked", self.on_power)
+        head.pack_end(self.power, False, False, 0)
+        frame.pack_start(head, False, False, 0)
+        frame.pack_start(Gtk.Separator(), False, False, 0)
+        self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        frame.pack_start(self.list, False, False, 0)
+        self.note = Gtk.Label(xalign=0, wrap=True, max_width_chars=36)
+        self.note.get_style_context().add_class("note")
+        frame.pack_start(self.note, False, False, 0)
+        frame.pack_start(Gtk.Separator(), False, False, 0)
+        foot = Gtk.Box(spacing=8)
+        if MODE == "wifi":
+            self.rescan_btn = Gtk.Button(label="rescan")
+            self.rescan_btn.connect("clicked", lambda *_: self.refresh(rescan=True))
+            foot.pack_start(self.rescan_btn, False, False, 0)
+        else:
+            self.scan_btn = Gtk.Button(label="scan")
+            self.scan_btn.connect("clicked", self.on_scan)
+            foot.pack_start(self.scan_btn, False, False, 0)
+        self.scan = None   # bluetoothctl scanning, while it runs
+        more = Gtk.Button(label="more")
+        more.connect("clicked", self.on_more)
+        foot.pack_end(more, False, False, 0)
+        frame.pack_start(foot, False, False, 0)
+
+        self.state = None
+        self.busy = False
+        self.asking = None       # ssid waiting on a password
+        self.entered = False
+        self.away_since = time.monotonic()
+        self.opened = time.monotonic()
+        self.connect("key-press-event", self.on_key)
+        self.connect("enter-notify-event", self.on_enter)
+        self.connect("leave-notify-event", self.on_leave)
+        self.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        GLib.timeout_add(150, self.watch)
+        self.note.set_text("loading")
+        self.refresh(rescan=False, then_rescan=MODE == "wifi")
+        self.show_all()
+
+    def place(self):
+        """By the box that was clicked: the pointer is on it, so the popup's middle
+        goes there, kept on screen."""
+        E = GtkLayerShell.Edge
+        pos = bar_position()
+        mx, my, mw, mh = monitor()
+        c = cursor() or (mx + mw - 200, my + mh - 10)
+        bar_edge = {"bottom": E.BOTTOM, "top": E.TOP, "left": E.LEFT, "right": E.RIGHT}[pos]
+        GtkLayerShell.set_anchor(self, bar_edge, True)
+        GtkLayerShell.set_margin(self, bar_edge, GAP)
+        if pos in ("bottom", "top"):
+            GtkLayerShell.set_anchor(self, E.LEFT, True)
+            GtkLayerShell.set_margin(self, E.LEFT, max(GAP, min(mw - WIDTH - GAP, c[0] - mx - WIDTH // 2)))
+        else:
+            GtkLayerShell.set_anchor(self, E.TOP, True)
+            GtkLayerShell.set_margin(self, E.TOP, max(GAP, min(mh - 420, c[1] - my - 120)))
+
+    # --- closing ----------------------------------------------------------------------
+
+    def on_enter(self, _w, ev):
+        if ev.detail != Gdk.NotifyType.INFERIOR:
+            self.entered = True
+            self.away_since = None
+        return False
+
+    def on_leave(self, _w, ev):
+        if ev.detail != Gdk.NotifyType.INFERIOR:
+            self.away_since = time.monotonic()
+        return False
+
+    def watch(self):
+        if self.away_since is None or self.asking or self.busy or self.scanning():
+            return True
+        wait = LEAVE if self.entered else FIRST
+        if (time.monotonic() - self.away_since) * 1000 > wait:
+            # GTK reports a leave when the list is rebuilt under a still pointer: ask
+            # Hyprland where the pointer really is before closing
+            if self.pointer_inside():
+                self.away_since = None
+                self.entered = True
+                return True
+            self.quit()
+            return False
+        return True
+
+    def pointer_inside(self):
+        c = cursor()
+        try:
+            layers = json.loads(run("hyprctl", "layers", "-j"))
+        except ValueError:
+            return False
+        for mon in layers.values():
+            for level in mon.get("levels", {}).values():
+                for l in level:
+                    if l.get("pid") == os.getpid() and c:
+                        return l["x"] <= c[0] < l["x"] + l["w"] and l["y"] <= c[1] < l["y"] + l["h"]
+        return False
+
+    def on_key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            if self.asking:
+                self.asking = None
+                self.keyboard(False)
+                self.show_state()
+            else:
+                self.quit()
+            return True
+        return False
+
+    def on_scan(self, *_):
+        if self.scan and self.scan.poll() is None:
+            self.stop_scan()
+            return
+        # discovery for 20 s; what it finds shows under "nearby" as it comes
+        self.scan = subprocess.Popen(["bluetoothctl", "--timeout", "20", "scan", "on"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.scan_btn.set_label("stop")
+        self.set_on(self.scan_btn, True)
+        GLib.timeout_add(1500, self.scan_tick)
+        if self.state:
+            self.show_state()
+
+    def scan_tick(self):
+        if self.scan is None:
+            return False
+        if self.scan.poll() is not None:
+            self.stop_scan()
+            return False
+        if not self.busy:
+            self.refresh()
+        return True
+
+    def stop_scan(self):
+        if self.scan and self.scan.poll() is None:
+            self.scan.terminate()
+        self.scan = None
+        self.scan_btn.set_label("scan")
+        self.set_on(self.scan_btn, False)
+        if self.state:
+            self.show_state()
+
+    def scanning(self):
+        return self.scan is not None and self.scan.poll() is None
+
+    def quit(self, *_):
+        if self.scan and self.scan.poll() is None:
+            self.scan.terminate()
+        try:
+            with open(LOCK) as f:
+                if f.read().split()[0] == str(os.getpid()):
+                    os.remove(LOCK)
+        except (OSError, IndexError):
+            pass
+        Gtk.main_quit()
+
+    def on_more(self, *_):
+        subprocess.Popen(["dithershell-settings", "wifi" if MODE == "wifi" else "bluetooth"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.quit()
+
+    # --- loading and doing, off the main thread ---------------------------------------
+
+    def refresh(self, rescan=False, then_rescan=False):
+        if rescan:
+            self.note.set_text("scanning")
+            if MODE == "wifi":
+                self.rescan_btn.set_sensitive(False)
+
+        def job():
+            st = wifi_state(rescan) if MODE == "wifi" else bt_state()
+            GLib.idle_add(self.got, st, rescan, then_rescan)
+        threading.Thread(target=job, daemon=True).start()
+
+    def got(self, st, rescanned, then_rescan):
+        if MODE == "wifi" and self.state and self.state.get("nets"):
+            # keep the order it was shown in: a scan finishing mustn't move the rows
+            # under the pointer. New ones go at the bottom
+            before = [n["ssid"] for n in self.state["nets"]]
+            st["nets"].sort(key=lambda n: (not n["inuse"], before.index(n["ssid"]) if n["ssid"] in before else 99))
+        same = st == self.state and not getattr(self, "failed", None)
+        self.state = st
+        if MODE == "wifi":
+            self.rescan_btn.set_sensitive(True)
+        if not self.busy and not same:   # rebuilding the same rows only makes them flicker
+            self.show_state()
+        elif same and self.note.get_text() in ("loading", "scanning"):
+            self.note.set_text("")
+            self.note.set_visible(False)
+        if then_rescan and st.get("on"):
+            self.refresh(rescan=True)
+        return False
+
+    def do(self, label, *cmd, after=None):
+        """Run cmd in the background with "label" showing, then reload."""
+        self.busy = True
+        self.note.set_text(label)
+        for child in self.list.get_children():
+            child.set_sensitive(False)
+        self.power.set_sensitive(False)
+
+        def job():
+            ok, msg = cmd[0]() if callable(cmd[0]) else act(*cmd)
+            if after:
+                after()
+            GLib.idle_add(self.done, ok, msg)
+        threading.Thread(target=job, daemon=True).start()
+
+    def done(self, ok, msg):
+        self.busy = False
+        self.power.set_sensitive(True)
+        self.failed = None if ok else ("couldn't: " + msg if msg else "that didn't work")
+        self.refresh()
+        return False
+
+    # --- showing it -------------------------------------------------------------------
+
+    def show_state(self):
+        st = self.state
+        for child in self.list.get_children():
+            self.list.remove(child)
+        note = getattr(self, "failed", None) or ""
+        self.failed = None
+        if MODE == "wifi":
+            self.power.set_label("on" if st["on"] else "off")
+            self.set_on(self.power, st["on"])
+            for name in st["wired"]:
+                self.row("wired: " + name, "", on=True)
+            if not st["on"]:
+                note = note or "wi-fi is off"
+            elif not st["nets"]:
+                note = note or "no networks found yet"
+            for n in st["nets"]:
+                known = n["ssid"] in st["saved"]
+                right = signal_bars(n["signal"]) + (" 󰌾" if n["secure"] else "  ")
+                if n["inuse"]:
+                    cb = lambda *_a, n=n: self.do("disconnecting", "nmcli", "con", "down", "id", n["ssid"])
+                elif known:
+                    cb = lambda *_a, n=n: self.do("connecting to %s" % n["ssid"], "nmcli", "con", "up", "id", n["ssid"])
+                elif not n["secure"]:
+                    cb = lambda *_a, n=n: self.do("connecting to %s" % n["ssid"], "nmcli", "dev", "wifi", "connect", n["ssid"])
+                else:
+                    cb = lambda *_a, n=n: self.ask(n["ssid"])
+                if self.asking and self.asking != n["ssid"]:
+                    cb = (lambda f: lambda *a: (setattr(self, "asking", None), self.keyboard(False), f(*a)))(cb)
+                self.row(n["ssid"], right, on=n["inuse"], cb=cb)
+                if self.asking == n["ssid"]:
+                    self.password_row(n["ssid"])
+        else:
+            if not st["adapter"]:
+                self.scan_btn.set_sensitive(False)
+                self.power.set_label("none")
+                self.power.set_sensitive(False)
+                note = "no bluetooth adapter"
+            else:
+                self.power.set_label("on" if st["on"] else "off")
+                self.set_on(self.power, st["on"])
+                self.scan_btn.set_sensitive(st["on"])
+                if not st["on"]:
+                    note = note or "bluetooth is off"
+                elif not st["devs"] and not self.scanning() and not st["nearby"]:
+                    note = note or "no paired devices. scan to find one"
+                for d in st["devs"] if st["on"] else []:
+                    right = ("%s%%  " % d["battery"] if d["battery"] else "") + ("connected" if d["connected"] else "")
+                    if d["connected"]:
+                        cb = lambda *_a, d=d: self.do("disconnecting %s" % d["name"],
+                                                      "bluetoothctl", "--timeout", "15", "disconnect", d["mac"])
+                    else:
+                        cb = lambda *_a, d=d: self.do("connecting to %s" % d["name"],
+                                                      "bluetoothctl", "--timeout", "15", "connect", d["mac"])
+                    self.row(d["name"], right, on=d["connected"], cb=cb)
+                if st["on"] and (self.scanning() or st["nearby"]):
+                    head = Gtk.Label(label="nearby" + (", looking" if self.scanning() else ""), xalign=0)
+                    head.get_style_context().add_class("note")
+                    head.set_margin_top(6 if st["devs"] else 0)
+                    self.list.pack_start(head, False, False, 0)
+                    for d in st["nearby"]:
+                        self.row(d["name"], "pair", cb=lambda *_a, d=d: self.pair(d))
+                    if not st["nearby"]:
+                        none = Gtk.Label(label="nothing yet. put the device in pairing mode", xalign=0)
+                        none.get_style_context().add_class("note")
+                        self.list.pack_start(none, False, False, 0)
+        self.note.set_text(note)
+        self.note.set_visible(bool(note))
+        self.list.set_visible(bool(self.list.get_children()))
+        self.list.show_all()
+        self.resize(WIDTH, 1)
+
+    def set_on(self, button, on):
+        ctx = button.get_style_context()
+        (ctx.add_class if on else ctx.remove_class)("on")
+
+    def row(self, left, right, on=False, cb=None, tip=None):
+        b = Gtk.Button()
+        b.get_style_context().add_class("row")
+        self.set_on(b, on)
+        box = Gtk.Box(spacing=10)
+        l = Gtk.Label(label=left, xalign=0, ellipsize=3)   # end
+        box.pack_start(l, True, True, 0)
+        if right:
+            box.pack_end(Gtk.Label(label=right, xalign=1), False, False, 0)
+        b.add(box)
+        if cb:
+            b.connect("clicked", cb)
+        else:
+            b.set_sensitive(False)
+        if tip:
+            b.set_tooltip_text(tip)
+        self.list.pack_start(b, False, False, 0)
+
+    def pair(self, d):
+        if self.scanning():
+            self.stop_scan()   # pairing goes better without discovery running
+        self.do("pairing with %s" % d["name"], lambda: bt_pair(d["mac"]))
+
+    def ask(self, ssid):
+        self.asking = ssid
+        self.keyboard(True)
+        self.show_state()
+
+    def keyboard(self, take):
+        """Take the keyboard while a password is typed; give it back after."""
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE if take
+                                        else GtkLayerShell.KeyboardMode.ON_DEMAND)
+
+    def password_row(self, ssid):
+        box = Gtk.Box(spacing=6, margin_start=6, margin_bottom=4)
+        entry = Gtk.Entry(visibility=False, placeholder_text="password", hexpand=True)
+        go = Gtk.Button(label="join")
+
+        def join(*_):
+            pw = entry.get_text()
+            if not pw:
+                return
+            self.asking = None
+            self.keyboard(False)
+            self.do("connecting to %s" % ssid, "nmcli", "dev", "wifi", "connect", ssid, "password", pw)
+        go.connect("clicked", join)
+        entry.connect("activate", join)
+        box.pack_start(entry, True, True, 0)
+        box.pack_start(go, False, False, 0)
+        self.list.pack_start(box, False, False, 0)
+        GLib.idle_add(entry.grab_focus)
+
+    def on_power(self, *_):
+        st = self.state or {}
+        on = st.get("on")
+        if MODE == "wifi":
+            self.do("turning wi-fi %s" % ("off" if on else "on"), "nmcli", "radio", "wifi", "off" if on else "on",
+                    after=None if on else lambda: time.sleep(2))
+        else:
+            self.do("turning bluetooth %s" % ("off" if on else "on"), "bluetoothctl", "power", "off" if on else "on")
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(lambda: Popup.quit(win)))
+    global win
+    win = Popup()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

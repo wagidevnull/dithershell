@@ -3,7 +3,7 @@
 
   bluetooth waybar   JSON: on, off, or connected (with the devices on hover);
                      hidden when there's no Bluetooth adapter
-Click: settings > bluetooth.
+Click: the bluetooth popup (scripts/bar-popup); right-click: settings > bluetooth.
 """
 import json
 import sys

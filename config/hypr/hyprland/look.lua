@@ -273,7 +273,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "align": 0.5,
         "signal": 9,
         "interval": 10,
-        "on-click": "]] .. home .. [[/.local/bin/dithershell-settings wifi"
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/bar-popup wifi",
+        "on-click-right": "]] .. home .. [[/.local/bin/dithershell-settings wifi"
     },
     "custom/bluetooth": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/bluetooth waybar",
@@ -281,7 +282,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "align": 0.5,
         "signal": 9,
         "interval": 10,
-        "on-click": "]] .. home .. [[/.local/bin/dithershell-settings bluetooth"
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/bar-popup bluetooth",
+        "on-click-right": "]] .. home .. [[/.local/bin/dithershell-settings bluetooth"
     },
     "custom/btbattery": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/bt-battery waybar",

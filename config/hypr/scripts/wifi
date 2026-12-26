@@ -3,7 +3,7 @@
 
   wifi waybar   JSON: Wi-Fi signal bars, a wired plug, or crossed out when offline
                 (hidden when NetworkManager isn't running)
-Click: settings > wifi.
+Click: the wi-fi popup (scripts/bar-popup); right-click: settings > wifi.
 """
 import json
 import subprocess
