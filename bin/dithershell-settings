@@ -576,6 +576,25 @@ class Settings(Gtk.ApplicationWindow):
         page = self.page("effects", "effects")
         self.switch_row(page, "dither fades", "windows, menus and popups dither in and out",
                         run("dithershell-dither", "status") == "on", self.on_fades)
+        have_snow = run(SCRIPTS + "/snow", "installed") == "yes"
+        snow_on = run(SCRIPTS + "/snow", "status") == "on"
+        self.snow_switch = self.switch_row(
+            page, "snow", "snow falls and piles up on your windows (hyprsnow)" if have_snow else
+            "needs hyprsnow: cargo install hyprsnow --root ~/.local", snow_on and have_snow, self.on_snow)
+        self.snow_switch.set_sensitive(have_snow)
+        self.snow_opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24, visible=snow_on and have_snow)
+        page.append(self.snow_opts)
+        amount, colour, behind = (run(SCRIPTS + "/snow", "get").split() + ["some", "theme", "off"])[:3]
+        self.choice_row(self.snow_opts, "how much", "", ["light", "some", "lots"],
+                        ["light", "some", "lots"].index(amount) if amount in ("light", "some", "lots") else 1,
+                        lambda i: self.work(lambda: run(SCRIPTS + "/snow", "amount", ["light", "some", "lots"][i])))
+        self.choice_row(self.snow_opts, "colour", "the theme's text colour, or white", ["theme", "white"],
+                        1 if colour == "white" else 0,
+                        lambda i: self.work(lambda: run(SCRIPTS + "/snow", "colour", ["theme", "white"][i])))
+        self.switch_row(self.snow_opts, "behind windows too", "far flakes fall behind windows, near ones in front",
+                        behind == "on", lambda sw, st: self.switch_command(
+                            sw, [SCRIPTS + "/snow", "behind", "on" if st else "off"],
+                            [SCRIPTS + "/snow", "behind", "status"]))
         self.switch_row(page, "lock screen dither", "the lock screen dithers in and out (Hyprland plugin)",
                         run("dithershell-lockfade", "status") == "on", self.on_lockfade)
         page.append(self.lock_note)
@@ -1653,6 +1672,11 @@ class Settings(Gtk.ApplicationWindow):
 
     def on_fades(self, sw, state):
         return self.switch_command(sw, ["dithershell-dither", "on" if state else "off"], ["dithershell-dither", "status"])
+
+    def on_snow(self, sw, state):
+        return self.switch_command(sw, [SCRIPTS + "/snow", "on" if state else "off"], [SCRIPTS + "/snow", "status"],
+                                   after=lambda ok: self.snow_opts.set_visible(
+                                       run(SCRIPTS + "/snow", "status") == "on"))
 
     def on_lockfade(self, sw, state):
         return self.switch_command(

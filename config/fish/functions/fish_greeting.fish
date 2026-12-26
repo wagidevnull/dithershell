@@ -24,7 +24,10 @@ function fish_greeting
     end
 
     set -l info
-    command -q fastfetch && set info (fastfetch --pipe false --key-padding-left 5)
+    # left margin: 5, or $fish_greeting_margin (the desktop's fastfetch widget sets 0)
+    set -l margin 5
+    set -q fish_greeting_margin && set margin $fish_greeting_margin
+    command -q fastfetch && set info (fastfetch --pipe false --key-padding-left $margin)
 
     # centre on the info box; banner wider than the terminal -> plain line
     set -l box 0
@@ -43,7 +46,7 @@ function fish_greeting
     end
     set -l pad (math "max(0, floor(($box - $wide) / 2))")
     if test $box -eq 0
-        set pad 5
+        set pad $margin
     end
 
     echo -ne '\x1b[34m'  # ANSI blue = theme primary
@@ -51,5 +54,14 @@ function fish_greeting
         string pad -w (math $pad + (string length -- $line)) -- $line
     end
     set_color normal
-    printf '%s\n' $info
+    if set -q fish_greeting_margin
+        # the desktop widget: no empty lines or newline after the box, so it fits exactly
+        while test (count $info) -gt 1; and test (string length --visible -- $info[-1]) -eq 0
+            set -e info[-1]
+        end
+        printf '%s\n' $info[1..-2]
+        printf '%s' $info[-1]
+    else
+        printf '%s\n' $info
+    end
 end

@@ -1,0 +1,76 @@
+#!/bin/sh
+# Snow over the desktop: hyprsnow (github.com/spinualexandru/hyprsnow), started and
+# set up from settings > effects. Off unless switched on.
+#   snow on | off | status
+#   snow amount light | some | lots
+#   snow colour theme | white       theme: the theme's text colour, so it fits the look
+#   snow behind on | off | status   far flakes fall behind windows too (near ones in front)
+#   snow start                      start it if it's on and not running as set (look.lua
+#                                   runs this at login and every reload: after a theme
+#                                   change, theme-coloured snow comes back in the new colour)
+#   snow installed                  yes or no
+# Setting: ~/.config/dithershell/snow ("AMOUNT COLOUR [behind]"; there = on).
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell"
+setting="$conf/snow"
+running="${XDG_RUNTIME_DIR:-/tmp}/dithershell-snow"   # the arguments it was started with
+
+find_snow() { command -v hyprsnow || { [ -x "$HOME/.local/bin/hyprsnow" ] && echo "$HOME/.local/bin/hyprsnow"; } || { [ -x "$HOME/.cargo/bin/hyprsnow" ] && echo "$HOME/.cargo/bin/hyprsnow"; }; }
+
+amount() { a=$(cut -d' ' -f1 "$setting" 2>/dev/null); case "$a" in light|some|lots) echo "$a" ;; *) echo some ;; esac; }
+colour() { c=$(cut -d' ' -f2 "$setting" 2>/dev/null); case "$c" in white) echo white ;; *) echo theme ;; esac; }
+behind() { [ "$(cut -d' ' -f3 "$setting" 2>/dev/null)" = behind ] && echo on || echo off; }
+
+args() {
+    case "$(amount)" in light) n=2 ;; lots) n=7 ;; *) n=4 ;; esac
+    if [ "$(colour)" = white ]; then
+        hex="#ffffff"
+    else
+        hex=$(T="$conf/theme.lua" lua -e 'print(dofile(os.getenv("T")).colors.fg)' </dev/null 2>/dev/null)
+        case "$hex" in \#??????) ;; *) hex="#ffffff" ;; esac
+    fi
+    layer=overlay; [ "$(behind)" = on ] && layer=both
+    echo "--intensity $n --color '$hex' --layer $layer"   # quoted: an unquoted # starts a comment in sh
+}
+
+stop() {
+    pkill -u "$(id -u)" -x hyprsnow
+    i=0; while pgrep -u "$(id -u)" -x hyprsnow >/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+    pkill -u "$(id -u)" -KILL -x hyprsnow 2>/dev/null
+    rm -f "$running"
+}
+
+start() {
+    [ -f "$setting" ] || { pgrep -u "$(id -u)" -x hyprsnow >/dev/null && stop; return 0; }
+    bin=$(find_snow) || return 1
+    a=$(args)
+    # already snowing as set: leave it
+    if pgrep -u "$(id -u)" -x hyprsnow >/dev/null && [ "$(cat "$running" 2>/dev/null)" = "$a" ]; then
+        return 0
+    fi
+    stop
+    echo "$a" > "$running"
+    # started by Hyprland, so it gets a clean environment (and a later pkill can stop it)
+    hyprctl dispatch "hl.dsp.exec_cmd(\"$bin $a\")" >/dev/null 2>&1 || eval "setsid -f \"\$bin\" $a" >/dev/null 2>&1
+}
+
+save() { mkdir -p "$conf"; b=; [ "${3:-$(behind)}" = on ] && b=" behind"; echo "$1 $2$b" > "$setting"; }
+
+case "$1" in
+    on) find_snow >/dev/null || { echo "hyprsnow isn't installed (cargo install hyprsnow)" >&2; exit 1; }
+        save "$(amount)" "$(colour)"; start ;;
+    off) rm -f "$setting"; stop ;;
+    status) [ -f "$setting" ] && echo on || echo off ;;
+    amount)
+        case "$2" in light|some|lots) ;; *) echo "usage: snow amount light | some | lots" >&2; exit 2 ;; esac
+        [ -f "$setting" ] && { save "$2" "$(colour)"; start; } ;;
+    colour)
+        case "$2" in theme|white) ;; *) echo "usage: snow colour theme | white" >&2; exit 2 ;; esac
+        [ -f "$setting" ] && { save "$(amount)" "$2"; start; } ;;
+    behind)
+        case "$2" in on|off) ;; status|"") behind; exit ;; *) echo "usage: snow behind on | off | status" >&2; exit 2 ;; esac
+        [ -f "$setting" ] && { save "$(amount)" "$(colour)" "$2"; start; } ;;
+    start) start ;;
+    installed) find_snow >/dev/null && echo yes || echo no ;;
+    get) echo "$(amount) $(colour) $(behind)" ;;
+    *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -19,6 +19,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -207,8 +208,9 @@ class Widget(Gtk.Window):
         GtkLayerShell.set_margin(self, GtkLayerShell.Edge.TOP, max(0, int(self.item.get("y", 0))))
 
     def set_editing(self, on):
-        """Locked: clicks pass through to the desktop. Editing: above the veil, movable."""
-        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY if on else GtkLayerShell.Layer.BOTTOM)
+        """Locked: clicks pass through to the desktop. Editing: above the veil (both on the
+        top layer, the veil first), under the toolbar (overlay), movable."""
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.TOP if on else GtkLayerShell.Layer.BOTTOM)
         win = self.get_window()
         if win is not None:
             full = cairo.Region(cairo.RectangleInt(0, 0, 10000, 10000))
@@ -271,6 +273,8 @@ class Widget(Gtk.Window):
         cr.set_source_rgba(0, 0, 0, 0)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
+        if self.press and self.press[0] == "move" and self.app.veil_win and self.app.veil_win.ghost:
+            return True   # being dragged: the veil shows it under the pointer meanwhile
         cr.save()
         sc, pad, style = self.scale(), self.pad(), self.style()
         cr.scale(sc, sc)
@@ -355,7 +359,14 @@ class Widget(Gtk.Window):
         elif ev.button == 1 and right and ev.y >= h - CLOSE:
             self.press = ("size", ev.x, ev.y, w, h, self.scale(), self.content_size())
         elif ev.button == 1:
-            self.press = ("move", ev.x, ev.y)
+            # the surface stays put while dragging (a moving surface makes the pointer's
+            # coordinates lag a frame, and the widget jitter); a copy on the veil follows
+            self.press = ("move", ev.x, ev.y, self.item.get("x", 0), self.item.get("y", 0))
+            if self.app.veil_win:
+                shot = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+                self.draw(self.area, cairo.Context(shot))
+                self.app.veil_win.show_ghost(shot, self.item.get("x", 0), self.item.get("y", 0))
+                self.area.queue_draw()
         return True
 
     def content_size(self):
@@ -368,8 +379,8 @@ class Widget(Gtk.Window):
         area = self.app.usable()
         if self.press[0] == "move":
             # the surface moves with the pointer, so the press point stays where it was
-            x = self.item.get("x", 0) + ev.x - self.press[1]
-            y = self.item.get("y", 0) + ev.y - self.press[2]
+            x = self.press[3] + ev.x - self.press[1]
+            y = self.press[4] + ev.y - self.press[2]
             w, h = self.size
             # snap to the edges of the screen (inside the bar)
             x = 0 if x < SNAP else area[0] - w if abs(x + w - area[0]) < SNAP else x
@@ -377,7 +388,10 @@ class Widget(Gtk.Window):
             # and stay on the screen
             x, y = min(x, area[0] - w), min(y, area[1] - h)
             self.item["x"], self.item["y"] = max(0, int(x)), max(0, int(y))
-            self.place()
+            if self.app.veil_win and self.app.veil_win.ghost:
+                self.app.veil_win.show_ghost(None, self.item["x"], self.item["y"])
+            else:
+                self.place()
         else:
             _, px, py, w0, h0, sc0, (cw, ch) = self.press
             nw, nh = max(60, w0 + ev.x - px), max(40, h0 + ev.y - py)
@@ -409,7 +423,13 @@ class Widget(Gtk.Window):
 
     def on_release(self, _w, ev):
         if self.press and ev.button == 1:
+            moved = self.press[0] == "move"
             self.press = None
+            if moved:
+                self.place()
+                self.area.queue_draw()
+                if self.app.veil_win:   # the copy goes once the widget is drawn in its new place
+                    GLib.timeout_add(60, self.app.veil_win.show_ghost, None, None, None)
             self.app.save()
             if self.app.toolbar:
                 self.app.toolbar.place()
@@ -881,6 +901,11 @@ class Terminal(Widget):
             every = int(self.item.get("rerun", 0)) * 60
         except (TypeError, ValueError):
             every = 0
+        # plain fastfetch: the same as a new terminal shows (the distro banner over the box,
+        # config/fish/functions/fish_greeting.fish), run from fish so it says fish, not kitty
+        if cmd.strip() == "fastfetch" and shutil.which("fish") and subprocess.run(
+                ["fish", "-c", "functions -q fish_greeting"], capture_output=True).returncode == 0:
+            cmd = "fish_greeting_margin=0 fish -c fish_greeting"
         # programs that print and exit (fastfetch) stay on screen, or run again;
         # ones that keep going (lavat, cmatrix) just run
         if every:
@@ -948,16 +973,36 @@ class Veil(Gtk.Window):
         if screen.get_rgba_visual():
             self.set_visual(screen.get_rgba_visual())
         self.set_app_paintable(True)
+        self.ghost = None   # (image, x, y): the widget being dragged
+        self.pattern = veil_pattern(self.app.bg, 0.9)
         self.connect("draw", self.draw)
         self.show_all()
+
+    def show_ghost(self, image, x, y):
+        """Draw image (None: the one already there) at x, y; x None: none."""
+        old = self.ghost
+        if x is None:
+            self.ghost = None
+        else:
+            self.ghost = (image or old[0], x, y)
+        ox, oy = getattr(self.app, "origin", (0, 0))
+        for g in (old, self.ghost):   # redraw just where it was and where it is
+            if g:
+                self.queue_draw_area(int(g[1] + ox) - 2, int(g[2] + oy) - 2, g[0].get_width() + 4, g[0].get_height() + 4)
+        return False
 
     def draw(self, _w, cr):
         cr.set_operator(cairo.OPERATOR_SOURCE)
         cr.set_source_rgba(0, 0, 0, 0)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
-        cr.set_source(veil_pattern(self.app.bg, 0.9))
+        cr.set_source(self.pattern)
         cr.paint()
+        if self.ghost:
+            img, x, y = self.ghost
+            ox, oy = getattr(self.app, "origin", (0, 0))
+            cr.set_source_surface(img, x + ox, y + oy)
+            cr.paint()
         return True
 
 
@@ -1195,6 +1240,7 @@ class App:
                 w, h = h, w
             l, t, r, b = (m.get("reserved") or [0, 0, 0, 0])[:4]
             area = (w - l - r, h - t - b)
+            self.origin = (l, t)   # where widgets' 0, 0 is on the screen (the veil's)
         except (subprocess.SubprocessError, ValueError, KeyError, IndexError, StopIteration):
             area = (1920, 1080)
         self._usable = (time.time(), area)

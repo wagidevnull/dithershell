@@ -64,6 +64,27 @@ if ! command -v palettize >/dev/null 2>&1; then
     esac
 fi
 
+# snow (settings > effects): hyprsnow, a Rust program, not an Arch package (the AUR one is
+# an old version). Built from crates.io into ~/.local/bin if wanted; needs Rust (cargo).
+if [ "$("$here/config/hypr/scripts/snow" installed)" = no ]; then
+    printf 'Snow over the desktop needs hyprsnow (github.com/spinualexandru/hyprsnow). Build it now? Takes a few minutes [y/N] '
+    read -r ans || ans=
+    case "$ans" in
+        y|Y|yes)
+            if ! command -v cargo >/dev/null 2>&1; then
+                echo "hyprsnow is built with Rust, which isn't installed: installing it (asks for your password)"
+                sudo pacman -S --needed rust || echo "rust: install failed"
+            fi
+            if command -v cargo >/dev/null 2>&1; then
+                cargo install hyprsnow --locked --root "$HOME/.local" ||
+                    echo "hyprsnow: build failed, skipped (try again: cargo install hyprsnow --root ~/.local)"
+            else
+                echo "skipped: hyprsnow (no Rust)"
+            fi ;;
+        *) echo "skipped: hyprsnow (settings > effects > snow stays off)" ;;
+    esac
+fi
+
 # login screen: SDDM with the dithershell theme. Installs SDDM and replaces another login
 # screen (greetd, gdm...) from the next boot if needed. Needs root, so it asks first.
 if [ "$("$here/bin/dithershell-sddm" status)" = off ]; then

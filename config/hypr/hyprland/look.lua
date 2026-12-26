@@ -615,6 +615,11 @@ os.execute('l="' .. home .. '/.config/dithershell/lock-wallpaper"; [ -e "$l" ] |
 os.execute('[ -f "' .. home .. '/.config/dithershell/palettize" ] && setsid -f ' .. home ..
     '/.local/bin/dithershell-wallpaper apply >/dev/null 2>&1')
 
+-- snow (scripts/snow, settings window > effects): starts it at login when it's on, and
+-- after a theme change brings theme-coloured snow back in the new colour
+os.execute('[ -f "' .. home .. '/.config/dithershell/snow" ] && setsid -f ' .. home ..
+    '/.config/hypr/scripts/snow start >/dev/null 2>&1')
+
 -- login screen (dithershell-sddm install): new theme colours and clock format for SDDM
 os.execute('[ -w /var/lib/dithershell/sddm ] && setsid -f ' .. home ..
     '/.local/bin/dithershell-sddm sync >/dev/null 2>&1')

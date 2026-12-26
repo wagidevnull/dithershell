@@ -39,6 +39,9 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   package updates are waiting; click it to update in a terminal.
 - Network speed can go on the bar (settings > bar). With more than one keyboard
   layout set up, the bar shows the current one; click it to switch.
+- Snow (settings > effects) falls over the desktop and piles up on your windows, in
+  the theme's colour or white. It's [hyprsnow](https://github.com/spinualexandru/hyprsnow),
+  which `install.sh` offers to build (or `cargo install hyprsnow --root ~/.local`).
 - Click the bar's Wi-Fi or Bluetooth box for a small menu: turn it on or off, and
   pick a network (with the password, if it needs one) or a paired device.
   Right-click opens that page in settings.
@@ -136,7 +139,8 @@ name under the box (or press F1) to change session. After pulling an update, run
 
 ## Credits
 
-bar design - [oxwm](https://github.com/tonybanters/oxwm)
+- bar design: [oxwm](https://github.com/tonybanters/oxwm)
+- snow: [hyprsnow](https://github.com/spinualexandru/hyprsnow) by Alex Spinu
 
 ## Licence
 
