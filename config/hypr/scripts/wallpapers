@@ -231,6 +231,7 @@ class Picker(Gtk.Window):
         self.preview_key = None   # what the preview shows now
         self.query = ""
         self.confirm = None       # path waiting on "move to the trash?"
+        self.confirm_trash = False  # which answer is picked: trash, or keep
         self.message = ""
         self.hits = []            # (kind, value, polygon or rect) from the last draw
         self.hover = None
@@ -523,6 +524,7 @@ class Picker(Gtk.Window):
             self.message = "that one's in use, pick another first"
         else:
             self.confirm = path
+            self.confirm_trash = False   # "keep" is picked first: a stray Enter keeps it
         self.area.queue_draw()
 
     def trash(self):
@@ -570,8 +572,8 @@ class Picker(Gtk.Window):
         self.hide()
         self.pwin.hide()
         d = Gtk.FileChooserDialog(title=title, action=action)
-        d.add_buttons("cancel", Gtk.ResponseType.CANCEL, "open" if action == Gtk.FileChooserAction.OPEN
-                      else "choose", Gtk.ResponseType.ACCEPT)
+        d.add_buttons("cancel", Gtk.ResponseType.CANCEL, "add" if action == Gtk.FileChooserAction.OPEN
+                      else "use this folder", Gtk.ResponseType.ACCEPT)
         d.set_select_multiple(multiple)
         if action == Gtk.FileChooserAction.OPEN:
             f = Gtk.FileFilter()
@@ -583,7 +585,13 @@ class Picker(Gtk.Window):
             d.set_current_folder(HOME + "/Pictures" if os.path.isdir(HOME + "/Pictures") else HOME)
         else:
             d.set_current_folder(self.folder if os.path.isdir(self.folder) else HOME)
-        got = d.run() == Gtk.ResponseType.ACCEPT and d.get_filenames()
+        ok = d.run() == Gtk.ResponseType.ACCEPT
+        if action == Gtk.FileChooserAction.SELECT_FOLDER:
+            # the folder it's showing: GTK highlights the folder you came up out of, and
+            # would hand that back instead
+            got = ok and [d.get_current_folder()]
+        else:
+            got = ok and d.get_filenames()
         d.destroy()
         self.pwin.show_all()
         self.hide()   # mapped again after the preview, so it's on top
@@ -616,11 +624,23 @@ class Picker(Gtk.Window):
         k = ev.keyval
         ctrl = ev.state & Gdk.ModifierType.CONTROL_MASK
         if self.confirm:
-            if k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_y):
+            if k in (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
+                # left is trash, right is keep
+                if k in (Gdk.KEY_Left, Gdk.KEY_Up):
+                    self.confirm_trash = True
+                elif k in (Gdk.KEY_Right, Gdk.KEY_Down):
+                    self.confirm_trash = False
+                else:
+                    self.confirm_trash = not self.confirm_trash
+            elif k == Gdk.KEY_y or (k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space) and self.confirm_trash):
                 self.trash()
-            else:
+                return True
+            elif k in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R, Gdk.KEY_Control_L, Gdk.KEY_Control_R,
+                       Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Super_L, Gdk.KEY_Super_R):
+                return True
+            else:   # keep, n, Esc or anything else: keep it
                 self.confirm = None
-                self.area.queue_draw()
+            self.area.queue_draw()
             return True
         if k == Gdk.KEY_Escape:
             if self.query:
@@ -962,10 +982,13 @@ class Picker(Gtk.Window):
             msg = "move %s to the trash?" % os.path.basename(self.confirm)
             mw = self.text_size(msg, 15)[0]
             bx = W / 2 - (mw + 20 + 70 + 10 + 70) / 2
+            mh = self.text_size(msg, 15)[1]
+            self.boxed(cr, bx - 12, y + 1, mw + 24, mh + 10)
             self.text(cr, msg, bx, y + 6, 15)
             bx += mw + 20
             for key, label in (("yes", "trash"), ("no", "keep")):
-                self.chip(cr, bx, y, 70, 32, label, key == "yes", ("chip", key) == self.hover)
+                self.chip(cr, bx, y, 70, 32, label, (key == "yes") == self.confirm_trash,
+                          ("chip", key) == self.hover)
                 self.hits.append(("chip", key, (bx, y, 70, 32)))
                 bx += 80
         elif self.shown:
@@ -976,8 +999,10 @@ class Picker(Gtk.Window):
             self.text(cr, name, W / 2 - nw / 2, y + 5, 15, bold=True)
         else:
             msg = "nothing matches \u201c%s\u201d" % self.query if self.query else \
-                "no images in %s. add some, or pick another folder" % folder
-            mw, _ = self.text_size(msg, 15)
+                ("no images in %s. add some, pick another folder, or include subfolders" % folder
+                 if not self.subfolders else "no images in %s or its folders" % folder)
+            mw, mh = self.text_size(msg, 15)
+            self.boxed(cr, W / 2 - mw / 2 - 12, base_y - 15, mw + 24, mh + 10)
             self.text(cr, msg, W / 2 - mw / 2, base_y - 10, 15)
 
         return True
