@@ -63,6 +63,8 @@ frame() { # frame <k>: the battery's middle line for animation step k
     printf '%s' "$row"
 }
 
+saver="${XDG_STATE_HOME:-$HOME/.local/state}/dithershell/saver"
+saver_off="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell/battery-saver-off"
 edge=$(printf '%*s' $W '' | tr ' ' '-')
 k=0 n=0 last= last_ac=
 while :; do
@@ -74,8 +76,17 @@ while :; do
         if [ -z "$DS_BATTERY_POPUP" ] && [ -n "$last" ] &&
             { { [ "$status" = Charging ] && [ "$last" != Charging ]; } || { [ "$ac" = 1 ] && [ "$last_ac" = 0 ]; }; }; then
             pgrep -u $(id -u) -f scripts/battery-popup >/dev/null || setsid -f "${0%/*}/battery-popup" >/dev/null 2>&1
+            "${0%/*}/sound" plug
         fi
         last=$status last_ac=$ac
+        # battery saver (scripts/battery-saver): on below 20% unplugged, off once plugged in
+        if [ -z "$DS_BATTERY_POPUP" ]; then
+            if [ -e "$saver" ]; then
+                { [ "$ac" = 1 ] || [ "$status" != Discharging ]; } && setsid -f "${0%/*}/battery-saver" off >/dev/null 2>&1
+            elif [ "$status" = Discharging ] && [ "$cap" -le 20 ] && [ "$ac" != 1 ] && [ ! -e "$saver_off" ]; then
+                setsid -f "${0%/*}/battery-saver" on >/dev/null 2>&1
+            fi
+        fi
     fi
     n=$((n + 1))
     case "$status" in

@@ -29,6 +29,7 @@ import time
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
 SETTINGS = os.environ.get("DS_WIDGETS_SETTINGS") or os.path.join(CONF, "widgets")   # (testing: another file)
 LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-widgets.lock")
+SAVER = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "dithershell", "saver")
 
 if sys.argv[1:] in (["reload"], ["edit"], ["note"]):
     sig = {"reload": signal.SIGUSR1, "edit": signal.SIGUSR2, "note": signal.SIGRTMIN + 3}[sys.argv[1]]
@@ -1700,6 +1701,14 @@ class App:
             return None
 
     def watch_theme(self):
+        # the battery saver (scripts/battery-saver): visualizers pause while it's on
+        saving = os.path.exists(SAVER)
+        if saving != getattr(self, "saving", False):
+            self.saving = saving
+            for w in self.widgets:
+                if isinstance(w, Visualizer):
+                    w.cava.stop() if saving else w.cava.start()
+                    w.render()
         key = self.theme_stamp()
         if key != self.theme_key:
             self.theme_key = key

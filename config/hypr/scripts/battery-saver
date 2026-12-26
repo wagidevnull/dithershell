@@ -1,0 +1,56 @@
+#!/bin/sh
+# Battery saver: below 20% and not charging, the extras go off (snow, the visualizer,
+# the dither fades) and the power profile goes to power saver; plugging in puts back
+# what was on. scripts/battery (the bar's battery block) starts and ends it.
+#   battery-saver on | off     start or end it now
+#   battery-saver status       on while it's saving
+#   battery-saver auto on|off  whether the battery block starts it (settings > effects)
+#   battery-saver auto         prints on/off
+# While saving, ~/.local/state/dithershell/saver holds what to put back; the widgets
+# pause their visualizers and scripts/snow won't start while it's there.
+# Off for good: ~/.config/dithershell/battery-saver-off.
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell"
+# kept across a reboot (the fades' off is remembered), so it can still be put back
+flag="${XDG_STATE_HOME:-$HOME/.local/state}/dithershell/saver"
+scripts="$HOME/.config/hypr/scripts"
+bin="$HOME/.local/bin"
+
+on() {
+    [ -e "$flag" ] && return 0
+    snow=no; pgrep -u "$(id -u)" -x hyprsnow >/dev/null && snow=yes
+    dither=$("$bin/dithershell-dither" status 2>/dev/null)
+    profile=$("$scripts/powerprofile" get 2>/dev/null)
+    mkdir -p "${flag%/*}"
+    printf 'snow=%s\ndither=%s\nprofile=%s\n' "$snow" "$dither" "$profile" > "$flag"
+    [ "$snow" = yes ] && pkill -u "$(id -u)" -x hyprsnow
+    [ "$dither" = on ] && "$bin/dithershell-dither" off >/dev/null 2>&1
+    [ -n "$profile" ] && [ "$profile" != power-saver ] && powerprofilesctl set power-saver 2>/dev/null
+    pkill -u "$(id -u)" -RTMIN+9 -x waybar
+    notify-send -a dithershell "Battery saver on" "below 20%: snow, the visualizer and the fades are off until you plug in" 2>/dev/null
+    "$scripts/sound" low
+}
+
+off() {
+    [ -e "$flag" ] || return 0
+    snow=$(sed -n 's/^snow=//p' "$flag"); dither=$(sed -n 's/^dither=//p' "$flag")
+    profile=$(sed -n 's/^profile=//p' "$flag")
+    rm -f "$flag"
+    [ "$snow" = yes ] && "$scripts/snow" start
+    [ "$dither" = on ] && "$bin/dithershell-dither" on >/dev/null 2>&1
+    case "$profile" in balanced|performance) powerprofilesctl set "$profile" 2>/dev/null ;; esac
+    pkill -u "$(id -u)" -RTMIN+9 -x waybar
+    notify-send -a dithershell "Battery saver off" "charging: everything's back" 2>/dev/null
+}
+
+case "$1" in
+    on) on ;;
+    off) off ;;
+    status) [ -e "$flag" ] && echo on || echo off ;;
+    auto)
+        case "$2" in
+            on) rm -f "$conf/battery-saver-off" ;;
+            off) mkdir -p "$conf"; : > "$conf/battery-saver-off"; off ;;
+            *) [ -e "$conf/battery-saver-off" ] && echo off || echo on ;;
+        esac ;;
+    *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

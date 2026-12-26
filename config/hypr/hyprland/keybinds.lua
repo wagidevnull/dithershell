@@ -218,8 +218,8 @@ create_bind(
 create_bind(vars.kbSleep, hl.dsp.exec_cmd(vars.sleepGestureCmd), locked)
 
 -- Clipboard and emoji picker
-create_bind(vars.kbClipboard, hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || cliphist list | rofi -dmenu -p clipboard -display-columns 2 | cliphist decode | wl-copy"))
-create_bind(vars.kbClipboardDel, hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || cliphist list | rofi -dmenu -p delete -display-columns 2 | cliphist delete"))
+-- the clipboard history (scripts/clipboard): Enter copies, Delete removes; again closes it
+create_bind({ vars.kbClipboard, vars.kbClipboardDel }, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/clipboard"))
 create_bind(vars.kbEmoji, hl.dsp.exec_cmd("pkill -u $(id -u) -x rofi || rofi -modi emoji -show emoji"))
 create_bind(
     vars.kbClipboardPasteLatest,
@@ -249,8 +249,7 @@ local help = {
     { "editor",                       vars.kbEditor },
     { "files",                        vars.kbFileExplorer },
     { "audio settings",               vars.kbAudioSettings },
-    { "clipboard",                    vars.kbClipboard },
-    { "delete from clipboard",        vars.kbClipboardDel },
+    { "clipboard (Delete removes one)", { vars.kbClipboard, vars.kbClipboardDel } },
     { "type latest clipboard entry",  vars.kbClipboardPasteLatest },
     { "emoji",                        vars.kbEmoji },
     { "colour picker",                vars.kbColorPicker },

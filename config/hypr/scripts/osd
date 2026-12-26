@@ -4,6 +4,7 @@
 # Hands the change to the running popup through its FIFO, or starts it.
 fifo="${XDG_RUNTIME_DIR:-/tmp}/dithershell-osd"
 case "$1" in volume|mic|brightness) ;; *) echo "usage: osd volume|mic|brightness" >&2; exit 2 ;; esac
+[ "$1" = volume ] && "$HOME/.config/hypr/scripts/sound" tick   # when sounds are on
 if [ -p "$fifo" ] && pgrep -u "$(id -u)" -f 'scripts/osd-popup' >/dev/null; then
     # the popup holds the FIFO open, so this doesn't block; timeout in case it just died
     timeout 1 sh -c 'printf "%s\n" "$1" > "$2"' sh "$1" "$fifo" && exit 0

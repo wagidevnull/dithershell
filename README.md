@@ -41,6 +41,13 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   click it to update in a terminal.
 - Network speed can go on the bar (settings > bar). With more than one keyboard
   layout set up, the bar shows the current one; click it to switch.
+- Super+V opens the clipboard history: type to search, Enter copies, Delete removes
+  one. Images show as small dithered previews (or plain ones: settings > effects).
+- Sounds (settings > effects, off at first): quiet 8-bit blips for volume, new
+  notifications, locking and plugging in. `share/sounds/make.py` makes them.
+- On a laptop, the battery saver (settings > effects) turns snow, the visualizer and
+  the dither fades off below 20% and switches to power saver, then puts it all back
+  when you plug in.
 - Snow (settings > effects) falls over the desktop and piles up on your windows, in
   the theme's colour or white. It's [hyprsnow](https://github.com/spinualexandru/hyprsnow),
   which `install.sh` offers to build (or `cargo install hyprsnow --root ~/.local`).

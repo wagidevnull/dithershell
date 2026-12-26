@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""The clipboard history (cliphist), in a dithershell popup.
+
+    clipboard          open it (or close it, if it's open)
+
+Newest first. Type to search; Up/Down to move; Enter or a click copies one and closes;
+Delete takes the picked one out of the history; Esc closes. Images show as a small
+preview, dithered in the theme's two colours (plain while ~/.config/dithershell/
+clipboard-plain exists: settings > effects).
+"""
+import concurrent.futures
+import fcntl
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+CACHE = os.path.join(RUN, "dithershell-clipboard")
+LOCK = os.path.join(RUN, "dithershell-clipboard.pid")
+FONT = "Terminess Nerd Font"
+WIDTH = 560
+LIMIT = 200       # entries listed
+PREVIEW = (220, 90)
+
+# one at a time: a second Super+V closes it
+try:
+    os.kill(int(open(LOCK).read()), signal.SIGTERM)
+    sys.exit(0)
+except (OSError, ValueError):
+    pass
+_lock = open(LOCK + ".lock", "a+")
+try:
+    fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)
+with open(LOCK, "w") as f:
+    f.write(str(os.getpid()))
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell  # noqa: E402
+
+
+def theme():
+    out = subprocess.run(
+        ["lua", "-e", 'local c = dofile(os.getenv("T")).colors print(c.bg) print(c.fg)'],
+        capture_output=True, text=True, env={**os.environ, "T": CONF + "/theme.lua"}).stdout.split()
+    return out[:2] if len(out) >= 2 else ["#1b2230", "#d8ceb3"]
+
+
+def luma(hexc):
+    r, g, b = (int(hexc[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.3 * r + 0.59 * g + 0.11 * b
+
+
+def entries():
+    try:
+        out = subprocess.run(["cliphist", "list"], capture_output=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    rows = []
+    for raw in out.split(b"\n")[:LIMIT]:
+        if not raw.strip():
+            continue
+        line = raw.decode("utf-8", "replace")
+        _id, _, text = line.partition("\t")
+        rows.append((raw, text))
+    return rows
+
+
+def dithered(raw, dark, light):
+    """A small preview of an image entry, in the theme's two colours unless they're
+    off; its path, or None."""
+    plain = os.path.exists(CONF + "/clipboard-plain")
+    key = hashlib.sha1(raw + (b"plain" if plain else (dark + light).encode())).hexdigest()[:16]
+    out = os.path.join(CACHE, key + ".png")
+    if os.path.exists(out):
+        return out
+    os.makedirs(CACHE, exist_ok=True)
+    try:
+        img = subprocess.run(["cliphist", "decode"], input=raw, capture_output=True, timeout=5).stdout
+        w, h = PREVIEW
+        if plain:
+            look = ["-resize", "%dx%d>" % (w, h)]
+        else:
+            # half size, an ordered dither, then doubled: 2 px cells, like the rest
+            look = ["-resize", "%dx%d>" % (w // 2, h // 2), "-colorspace", "gray",
+                    "-ordered-dither", "o4x4", "-scale", "200%", "+level-colors", "%s,%s" % (dark, light)]
+        r = subprocess.run(["magick", "-", *look, out + ".tmp.png"],
+                           input=img, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode or not os.path.exists(out + ".tmp.png"):
+        return None
+    os.replace(out + ".tmp.png", out)
+    return out
+
+
+class Picker(Gtk.Window):
+    def __init__(self):
+        super().__init__()
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "dithershell-clipboard")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        self.set_size_request(WIDTH, -1)
+        self.bg, self.fg = theme()
+        self.dark, self.light = sorted((self.bg, self.fg), key=luma)
+        css = Gtk.CssProvider()
+        css.load_from_data(("""
+            * { font-family: '%(font)s'; font-size: 15px; color: %(fg)s; border-radius: 0;
+                box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }
+            window { background: %(bg)s; border: 2px solid %(fg)s; }
+            .ds-frame { border: 2px solid %(fg)s; margin: 4px; padding: 10px 12px 12px; }
+            .title { font-weight: bold; font-size: 17px; }
+            .note { opacity: 0.7; font-size: 13px; }
+            entry { background: %(bg)s; color: %(fg)s; border: 2px solid %(fg)s; padding: 2px 6px;
+                    min-height: 26px; caret-color: %(fg)s; }
+            entry selection { background: %(fg)s; color: %(bg)s; }
+            separator { background: %(fg)s; min-height: 2px; margin: 6px 0; }
+            list, row { background: transparent; }
+            row { padding: 4px 6px; border: 2px solid transparent; }
+            row:hover { border-color: %(fg)s; }
+            row:selected { background: %(fg)s; }
+            row:selected label { color: %(bg)s; }
+            scrolledwindow, viewport { border: none; background: none; }
+            scrollbar { background: transparent; border: none; }
+            scrollbar slider { background: %(fg)s; min-width: 4px; border: none; }
+        """ % dict(bg=self.bg, fg=self.fg, font=FONT)).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        frame.get_style_context().add_class("ds-frame")
+        self.add(frame)
+        head = Gtk.Box(spacing=8)
+        title = Gtk.Label(label="clipboard", xalign=0)
+        title.get_style_context().add_class("title")
+        head.pack_start(title, False, False, 0)
+        self.search = Gtk.Entry(placeholder_text="search", hexpand=True)
+        self.search.connect("changed", lambda *_: self.fill())
+        self.search.connect("activate", lambda *_: self.copy(self.list.get_selected_row()))
+        head.pack_start(self.search, True, True, 0)
+        frame.pack_start(head, False, False, 0)
+        frame.pack_start(Gtk.Separator(), False, False, 0)
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE, activate_on_single_click=True)
+        self.list.connect("row-activated", lambda _l, row: self.copy(row))
+        self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.scroller.add(self.list)
+        frame.pack_start(self.scroller, True, True, 0)
+        self.note = Gtk.Label(xalign=0, label="enter copies · delete removes · esc closes")
+        self.note.get_style_context().add_class("note")
+        frame.pack_start(Gtk.Separator(), False, False, 0)
+        frame.pack_start(self.note, False, False, 0)
+
+        self.rows = entries()
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+        self.previews = {}
+        self.connect("key-press-event", self.on_key)
+        self.fill()
+        self.show_all()
+        self.search.grab_focus()
+
+    def fill(self):
+        q = self.search.get_text().strip().lower()
+        for child in self.list.get_children():
+            self.list.remove(child)
+        if getattr(self, "more", None):
+            GLib.source_remove(self.more)
+            self.more = None
+        match = [(raw, text) for raw, text in self.rows
+                 if not q or q in text.lower() or (text.startswith("[[ binary data") and q in "image picture")]
+        # the first screenful now, the rest once it's up (quicker to open)
+        for raw, text in match[:30]:
+            self.add_row(raw, text)
+        if len(match) > 30:
+            self.more = GLib.idle_add(self.add_rest, match[30:])
+        shown = len(match)
+        if not shown:
+            none = Gtk.ListBoxRow(selectable=False, activatable=False)
+            lab = Gtk.Label(label="nothing here" if q else "the clipboard history is empty", xalign=0)
+            lab.get_style_context().add_class("note")
+            none.add(lab)
+            self.list.add(none)
+        self.list.show_all()
+        first = self.list.get_row_at_index(0)
+        if first is not None and shown:
+            self.list.select_row(first)
+        self.size_list()
+
+    def add_rest(self, rest):
+        for raw, text in rest:
+            self.add_row(raw, text)
+        self.list.show_all()
+        self.more = None
+        self.size_list()
+        return False
+
+    def size_list(self):
+        # as tall as the list, up to most of the screen
+        geo = Gdk.Display.get_default().get_monitor(0).get_geometry()
+        _, nat = self.list.get_preferred_height_for_width(WIDTH - 40)
+        self.scroller.set_min_content_height(min(nat, int(geo.height * 0.6)))
+        self.resize(WIDTH, 1)
+
+    def add_row(self, raw, text):
+        image = text.startswith("[[ binary data")
+        row = Gtk.ListBoxRow()
+        row.ds_raw = raw
+        if image:
+            box = Gtk.Box(spacing=10)
+            pic = Gtk.Image()
+            pic.set_size_request(*PREVIEW)
+            pic.set_halign(Gtk.Align.START)
+            box.pack_start(pic, False, False, 0)
+            info = text.strip("[] ").replace("binary data ", "")
+            lab = Gtk.Label(label=info, xalign=0)
+            lab.get_style_context().add_class("note")
+            box.pack_start(lab, False, False, 0)
+            row.add(box)
+            self.preview(raw, pic)
+        else:
+            one = " ".join(text.split())
+            lab = Gtk.Label(label=one or " ", xalign=0, ellipsize=3, max_width_chars=60)
+            row.add(lab)
+        self.list.add(row)
+
+    def preview(self, raw, pic):
+        if raw in self.previews:
+            self.set_pic(pic, self.previews[raw])
+            return
+
+        def job():
+            path = dithered(raw, self.dark, self.light)
+            GLib.idle_add(self.got_preview, raw, pic, path)
+        self.pool.submit(job)
+
+    def got_preview(self, raw, pic, path):
+        self.previews[raw] = path
+        self.set_pic(pic, path)
+        return False
+
+    def set_pic(self, pic, path):
+        if path:
+            try:
+                pic.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file(path))
+                pic.set_size_request(-1, -1)
+            except GLib.Error:
+                pass
+
+    def copy(self, row):
+        if row is None or not hasattr(row, "ds_raw"):
+            return
+        data = subprocess.run(["cliphist", "decode"], input=row.ds_raw, capture_output=True).stdout
+        # wl-copy stays behind to serve the clipboard: started on its own
+        p = subprocess.Popen(["wl-copy"], stdin=subprocess.PIPE, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p.stdin.write(data)
+        p.stdin.close()
+        self.quit()
+
+    def delete(self):
+        row = self.list.get_selected_row()
+        if row is None or not hasattr(row, "ds_raw"):
+            return
+        i = row.get_index()
+        subprocess.run(["cliphist", "delete"], input=row.ds_raw, capture_output=True)
+        self.rows = [r for r in self.rows if r[0] != row.ds_raw]
+        self.fill()
+        nxt = self.list.get_row_at_index(min(i, len(self.list.get_children()) - 1))
+        if nxt is not None:
+            self.list.select_row(nxt)
+
+    def move(self, step):
+        row = self.list.get_selected_row()
+        i = (row.get_index() if row else -1) + step
+        nxt = self.list.get_row_at_index(max(0, i))
+        if nxt is not None:
+            self.list.select_row(nxt)
+            adj = self.scroller.get_vadjustment()
+            alloc = nxt.get_allocation()
+            if alloc.y < adj.get_value():
+                adj.set_value(alloc.y)
+            elif alloc.y + alloc.height > adj.get_value() + adj.get_page_size():
+                adj.set_value(alloc.y + alloc.height - adj.get_page_size())
+
+    def on_key(self, _w, ev):
+        k = ev.keyval
+        if k == Gdk.KEY_Escape:
+            self.quit()
+        elif k == Gdk.KEY_Down:
+            self.move(1)
+        elif k == Gdk.KEY_Up:
+            self.move(-1)
+        elif k == Gdk.KEY_Delete:
+            self.delete()
+        elif k in (Gdk.KEY_Page_Down, Gdk.KEY_Page_Up):
+            self.move(8 if k == Gdk.KEY_Page_Down else -8)
+        else:
+            return False
+        return True
+
+    def quit(self, *_):
+        try:
+            if open(LOCK).read() == str(os.getpid()):
+                os.remove(LOCK)
+        except OSError:
+            pass
+        Gtk.main_quit()
+
+
+def main():
+    win = Picker()
+    signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(win.quit))
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

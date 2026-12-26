@@ -349,6 +349,11 @@ def natural(name):
     return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", name)]
 
 
+def glob_battery():
+    import glob
+    return bool(glob.glob("/sys/class/power_supply/BAT*"))
+
+
 def key_of(path):
     """The picker's cache key for an image: its path and when it last changed."""
     try:
@@ -617,6 +622,20 @@ class Settings(Gtk.ApplicationWindow):
                         behind == "on", lambda sw, st: self.switch_command(
                             sw, [SCRIPTS + "/snow", "behind", "on" if st else "off"],
                             [SCRIPTS + "/snow", "behind", "status"]))
+        self.switch_row(page, "sounds", "quiet blips: volume, notifications, locking, plugging in",
+                        run(SCRIPTS + "/sound", "status") == "on",
+                        lambda sw, st: self.switch_command(sw, [SCRIPTS + "/sound", "on" if st else "off"],
+                                                           [SCRIPTS + "/sound", "status"]))
+        self.switch_row(page, "dithered clipboard images", "image previews in the clipboard (Super+V) "
+                        "are dithered in the theme's colours",
+                        not os.path.exists(CONF + "/clipboard-plain"), self.clipboard_dither)
+        if glob_battery():
+            self.switch_row(page, "battery saver", "below 20%, snow, the visualizer and the fades go off "
+                            "and power saver comes on, until you plug in",
+                            run(SCRIPTS + "/battery-saver", "auto") == "on",
+                            lambda sw, st: self.switch_command(
+                                sw, [SCRIPTS + "/battery-saver", "auto", "on" if st else "off"],
+                                [SCRIPTS + "/battery-saver", "auto"]))
         self.switch_row(page, "lock screen dither", "the lock screen dithers in and out (Hyprland plugin)",
                         run("dithershell-lockfade", "status") == "on", self.on_lockfade)
         page.append(self.lock_note)
@@ -968,6 +987,19 @@ class Settings(Gtk.ApplicationWindow):
             return
         # look.lua rewrites the bar config and restarts the bar
         self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
+
+    def clipboard_dither(self, _sw, state):
+        # scripts/clipboard: plain previews while ~/.config/dithershell/clipboard-plain exists
+        path = CONF + "/clipboard-plain"
+        try:
+            if state:
+                os.remove(path)
+            else:
+                os.makedirs(CONF, exist_ok=True)
+                open(path, "w").close()
+        except FileNotFoundError:
+            pass
+        return False
 
     def switch_row(self, parent, title, note, active, cb):
         row = Gtk.Box(spacing=12)

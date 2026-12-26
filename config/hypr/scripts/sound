@@ -1,0 +1,35 @@
+#!/bin/sh
+# Plays one of dithershell's sounds (share/sounds), when sounds are on (settings > effects).
+#   sound NAME            tick | notify | lock | unlock | plug | low
+#   sound on | off        switch them on or off
+#   sound status          prints on/off
+# Off unless ~/.config/dithershell/sounds exists. Quick repeats of one sound (holding a
+# volume key) play once every 70 ms at most.
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell"
+setting="$conf/sounds"
+# share/ sits next to config/ in the repo; ~/.config/hypr links into config/
+dir="$(realpath -m "$(readlink -f "$HOME/.config/hypr")/../../share/sounds")"
+
+case "$1" in
+    on) mkdir -p "$conf"; : > "$setting"; exec "$0" notify ;;
+    off) rm -f "$setting"; exit 0 ;;
+    status) [ -e "$setting" ] && echo on || echo off; exit 0 ;;
+    tick|notify|lock|unlock|plug|low) ;;
+    *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+[ -e "$setting" ] || exit 0
+file="$dir/$1.wav"
+[ -r "$file" ] || exit 0
+
+# one tick at a time while a key is held
+stamp="${XDG_RUNTIME_DIR:-/tmp}/dithershell-sound-$1"
+now=$(date +%s%N)
+last=$(cat "$stamp" 2>/dev/null || echo 0)
+[ $(( (now - last) / 1000000 )) -lt 70 ] && exit 0
+echo "$now" > "$stamp"
+
+if command -v pw-play >/dev/null 2>&1; then
+    setsid -f pw-play --volume 0.5 "$file" >/dev/null 2>&1
+elif command -v paplay >/dev/null 2>&1; then
+    setsid -f paplay --volume 32768 "$file" >/dev/null 2>&1
+fi

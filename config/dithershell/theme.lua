@@ -213,14 +213,23 @@ function M.apply()
             "anchor=top-right",
             "default-timeout=5000",
             "max-history=50",           -- the bar's bell lists missed ones (scripts/notifications)
+            -- a blip as one comes in, when sounds are on (scripts/sound, settings > effects)
+            "on-notify=exec " .. os.getenv("HOME") .. "/.config/hypr/scripts/sound notify",
             "",
             "[urgency=high]",
             "border-color=" .. colors.red,
             "default-timeout=0",
             "",
+            -- dithershell's own feedback (caffeine, night light...) stays quiet
+            '[app-name="dithershell"]', "on-notify=none", "",
+            '[app-name="Caffeine"]', "on-notify=none", "",
+            '[app-name="Night light"]', "on-notify=none", "",
+            '[app-name="Do not disturb"]', "on-notify=none", "",
+            '[app-name="Notifications"]', "on-notify=none", "",
             "# makoctl mode -t do-not-disturb (settings menu): hide popups",
             "[mode=do-not-disturb]",
             "invisible=1",
+            "on-notify=none",
             "",
         }, "\n")
         local f = io.open(path, "r")
