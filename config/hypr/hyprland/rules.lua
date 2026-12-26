@@ -91,9 +91,15 @@ tagged_rule(float_tag, {
     "feh|imv|swappy|com.gabm.satty",      -- Image viewers, screenshot editor
     "org.quickshell",                     -- Quickshell
     "nm-connection-editor",               -- Wi-Fi / network settings
+    -- file choosers: floating, centred, at the size GTK gives them (a size set here
+    -- leaves them drawn smaller than their window)
+    "dithershell.dialog",                 -- dithershell's own (wallpaper picker)
+    "xdg-desktop-portal-gtk|xdg-desktop-portal-gnome", -- ones apps ask the portal for
 }, "class")
 tagged_rule(float_tag, {
-    "File (Operation|Upload)( Progress)?", -- File manager operation progress (upload, move, copy, etc)
+    "File (Operation|Upload) Progress",    -- File manager operation progress (upload, move, copy, etc)
+    "File Operation",
+    "File Upload",                         -- Firefox's file chooser
     ".* Properties",                       -- File properties
 }, "title")
 

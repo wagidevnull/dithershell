@@ -571,7 +571,10 @@ class Picker(Gtk.Window):
         """A file chooser. This covers the screen, so it hides while the chooser is up."""
         self.hide()
         self.pwin.hide()
+        GLib.set_prgname("dithershell.dialog")   # its app id: rules.lua floats it, centred
         d = Gtk.FileChooserDialog(title=title, action=action)
+        geo = Gdk.Display.get_default().get_monitor(0).get_geometry()
+        d.set_default_size(int(geo.width * 0.6), int(geo.height * 0.7))
         d.add_buttons("cancel", Gtk.ResponseType.CANCEL, "add" if action == Gtk.FileChooserAction.OPEN
                       else "use this folder", Gtk.ResponseType.ACCEPT)
         d.set_select_multiple(multiple)
