@@ -88,8 +88,16 @@ textfox is installed.
 To switch between a light and a dark theme at sunrise and sunset, turn on
 "light and dark by time" on the settings window's theme page.
 
-The wallpaper page can also change the wallpaper on a timer (slideshow), going
-through `~/Pictures/Wallpapers` in a shuffled order.
+`/wallpaper` (or `dithershell-wallpaper`) opens the wallpaper picker: a strip of
+cards along the bottom of the screen, with the one you're on shown behind it, in the
+theme's colours if palettize is on. Arrow keys or the wheel move, Enter sets it, and
+typing searches. It can also add images (Ctrl+O, or drop them on it), move one to the
+trash (Delete), change the folder (Ctrl+F) and include subfolders (Ctrl+S).
+`dithershell-wallpaper --lock` picks the lock screen's in the same way.
+
+The wallpaper page in settings can also change the wallpaper on a timer (slideshow),
+going through the folder (`~/Pictures/Wallpapers` unless you pick another) in a
+shuffled order.
 
 ## Where things are
 

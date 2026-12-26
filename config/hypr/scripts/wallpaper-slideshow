@@ -10,16 +10,14 @@
 # Goes through the folder in a shuffled order, so each one shows before any repeats.
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell"
 setting="$conf/slideshow"
-dir="${WALLPAPER_DIR:-$HOME/Pictures/Wallpapers}"
 run="${XDG_RUNTIME_DIR:-/tmp}"
 queue="$run/dithershell-slideshow-queue"
 lock="$run/dithershell-slideshow.lock"
 
 minutes() { m=$(head -n1 "$setting" 2>/dev/null); case "$m" in ''|*[!0-9]*|0) return 1 ;; esac; echo "$m"; }
 
-images() {
-    find "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null
-}
+# the wallpaper folder (and its subfolders, if that's on), as the picker shows it
+images() { dithershell-wallpaper list; }
 
 next() {
     current=$(readlink "$conf/wallpaper-source" 2>/dev/null)

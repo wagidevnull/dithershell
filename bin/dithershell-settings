@@ -65,7 +65,16 @@ DESKTOP_LINK = os.path.join(CONF, "wallpaper")
 LOCK_LINK = os.path.join(CONF, "lock-wallpaper")
 SOURCE_LINK = os.path.join(CONF, "wallpaper-source")  # the picked image; "wallpaper" is what's shown
 PAL_MODES = ("ordered", "dither", "smooth", "flat")
-WALLDIR = os.environ.get("WALLPAPER_DIR", HOME + "/Pictures/Wallpapers")
+def wallpaper_dir():
+    """The wallpaper folder: $WALLPAPER_DIR, else the one picked in the picker."""
+    try:
+        picked = open(os.path.join(CONF, "wallpaper-dir")).readline().strip()
+    except OSError:
+        picked = ""
+    return os.environ.get("WALLPAPER_DIR") or picked or HOME + "/Pictures/Wallpapers"
+
+
+WALLDIR = wallpaper_dir()
 THUMBS = os.path.join(os.environ.get("XDG_CACHE_HOME", HOME + "/.cache"), "dithershell/thumbs")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
 THUMB_W, THUMB_H = 200, 120
@@ -514,6 +523,7 @@ class Settings(Gtk.ApplicationWindow):
         self.fill_themes()
 
         page = self.page("wallpaper", "wallpaper", WALLDIR.replace(HOME, "~"))
+        self.button_row(page, "open the picker", lambda *_: launch("dithershell-wallpaper"))
         pal_on = run("dithershell-wallpaper", "palettize", "status") == "on"
         have_pal = bool(shutil.which("palettize"))
         self.pal_switch = self.switch_row(
@@ -1920,11 +1930,9 @@ class Settings(Gtk.ApplicationWindow):
         flow.ds_link, flow.ds_match = link, match
         flow.connect("child-activated", self.on_wallpaper)
         parent.append(flow)
-        try:
-            files = sorted((f for f in os.listdir(WALLDIR) if f.lower().endswith(IMAGE_EXT)), key=natural)
-        except OSError:
-            files = []
-        entries = [(f, os.path.join(WALLDIR, f)) for f in files]
+        # the picker's list: its folder, and subfolders if that's on
+        files = [f for f in run("dithershell-wallpaper", "list").splitlines() if f.lower().endswith(IMAGE_EXT)]
+        entries = [(os.path.relpath(f, WALLDIR), f) for f in files]
         if match:
             entries.insert(0, (MATCH, os.path.realpath(DESKTOP_LINK)))
         cur = self.current(link, match)

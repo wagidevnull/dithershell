@@ -1,0 +1,1063 @@
+#!/usr/bin/env python3
+"""The wallpaper picker: a strip of slanted cards along the bottom of the screen, the
+picked one big in the middle and shown behind as a preview, in the theme's colours
+when palettize is on. dithershell-wallpaper (Super+Shift+W, /wallpaper) opens it.
+
+    wallpapers          pick the desktop wallpaper
+    wallpapers --lock   pick the lock screen wallpaper
+
+Keys: left/right (or the wheel) to move, enter to set, type to search, delete to move
+one to the trash, ctrl+o to add images, ctrl+f for the folder, ctrl+s for subfolders,
+ctrl+p for palettize, esc to close. Images dropped on it are copied into the folder.
+Exits 3 if it can't open, so dithershell-wallpaper falls back to rofi.
+"""
+import concurrent.futures
+import fcntl
+import hashlib
+import math
+import os
+import shutil
+import subprocess
+import sys
+import threading
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", HOME + "/.cache"), "dithershell", "wallpapers")
+THUMBS = os.path.join(CACHE, "thumbs")
+LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-wallpapers.lock")
+SOURCE_LINK = os.path.join(CONF, "wallpaper-source")
+SHOWN_LINK = os.path.join(CONF, "wallpaper")
+LOCK_LINK = os.path.join(CONF, "lock-wallpaper")
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
+MATCH = "match desktop"
+LOCK_MODE = "--lock" in sys.argv[1:]
+
+_lock = open(LOCK, "a+")
+try:
+    fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)   # already open
+
+try:
+    import gi
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    gi.require_version("PangoCairo", "1.0")
+    gi.require_version("Pango", "1.0")
+    import cairo
+    from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, GtkLayerShell, Pango, PangoCairo
+except (ImportError, ValueError):
+    sys.exit(3)
+
+
+FONT = "Terminess Nerd Font"
+TW, TH = 480, 270        # thumbnail size (the middle card's size)
+SW, SH = 230, 200        # the other cards
+GAP = 14                 # px between cards
+SLANT = 0.26             # how far a card leans: px across per px up
+BAND = 470               # px: the dithered band at the bottom that holds it all
+CELL = 2
+
+
+def theme():
+    """The theme's background and text colours, as 0-1 tuples."""
+    out = subprocess.run(
+        ["lua", "-e", 'local c = dofile(os.getenv("T")).colors print(c.bg) print(c.fg)'],
+        capture_output=True, text=True, env={**os.environ, "T": CONF + "/theme.lua"}).stdout.split()
+    out = out[:2] if len(out) >= 2 else ["#1b2230", "#d8ceb3"]
+    return [tuple(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)) for h in out]
+
+
+def bayer(x, y):
+    """The 8x8 Bayer threshold for cell x, y (0-1)."""
+    x, y = x & 7, y & 7
+    a = x ^ y
+    v = ((a & 1) << 5) | ((x & 1) << 4) | ((a & 2) << 2) | ((x & 2) << 1) | ((a & 4) >> 1) | ((x & 4) >> 2)
+    return (v + 0.5) / 64.0
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+
+
+def key_of(path):
+    """Cache key for an image: its path and when it last changed."""
+    try:
+        m = os.stat(path).st_mtime_ns
+    except OSError:
+        m = 0
+    return hashlib.sha1(("%s\0%d" % (path, m)).encode()).hexdigest()[:16]
+
+
+def make_thumb(path, w, h, out):
+    """A w x h cover-cropped copy of path, made once."""
+    if os.path.exists(out):
+        return out
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    r = subprocess.run(["magick", path + "[0]", "-auto-orient", "-resize", "%dx%d^" % (w, h),
+                        "-gravity", "center", "-extent", "%dx%d" % (w, h), "-strip", out + ".tmp.png"],
+                       capture_output=True)
+    if r.returncode or not os.path.exists(out + ".tmp.png"):
+        return None
+    os.replace(out + ".tmp.png", out)
+    return out
+
+
+def make_recoloured(src, recipe, out):
+    if os.path.exists(out):
+        return out
+    mode, colours = recipe[0], recipe[1]
+    r = subprocess.run(["palettize", src, "-c", colours, "-m", mode, "-s", "1",
+                        "-o", out + ".tmp.png"], capture_output=True)
+    if r.returncode or not os.path.exists(out + ".tmp.png"):
+        return None
+    os.replace(out + ".tmp.png", out)
+    return out
+
+
+def load_png(path):
+    try:
+        return cairo.ImageSurface.create_from_png(path)
+    except (cairo.Error, OSError, MemoryError):
+        return None
+
+
+def cover(img, w, h, nearest=False):
+    """img scaled to cover a w x h surface, cropped to the middle."""
+    # ARGB like the window, so drawing it is a straight copy
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(math.ceil(w)), int(math.ceil(h)))
+    cr = cairo.Context(out)
+    sc = max(w / img.get_width(), h / img.get_height())
+    cr.translate((w - img.get_width() * sc) / 2, (h - img.get_height() * sc) / 2)
+    cr.scale(sc, sc)
+    cr.set_source_surface(img, 0, 0)
+    cr.get_source().set_filter(cairo.FILTER_NEAREST if nearest else cairo.FILTER_GOOD)
+    cr.paint()
+    out.flush()
+    return out
+
+
+class Preview(Gtk.Window):
+    """The whole screen, showing the picked wallpaper. Its own surface, under the
+    strip, so the cards moving never redraw it; a click on it closes the picker."""
+
+    def __init__(self, bg, on_click):
+        super().__init__()
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "dithershell-wallpapers-preview")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                     GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(self, edge, True)
+        GtkLayerShell.set_exclusive_zone(self, -1)
+        # the screen's size from the start: else GTK's first frame is a 200 x 200 square
+        # in the corner, and Hyprland fades that in
+        mon = Gdk.Display.get_default().get_monitor(0).get_geometry()
+        self.set_default_size(mon.width, mon.height)
+        self.set_size_request(mon.width, mon.height)
+        self.set_app_paintable(True)
+        visual = self.get_screen().get_rgba_visual()
+        if visual:   # see-through until the first preview is ready
+            self.set_visual(visual)
+        self.bg = bg
+        self.image = None
+        area = Gtk.DrawingArea()
+        area.connect("draw", self.on_draw)
+        self.add(area)
+        self.area = area
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("button-press-event", lambda *_: on_click())
+
+    def set(self, image):
+        if image is not self.image:
+            self.image = image
+            self.area.queue_draw()
+
+    def on_draw(self, _w, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        if self.image is not None:
+            cr.set_source_surface(self.image, 0, 0)
+        else:
+            cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        return True
+
+
+class Picker(Gtk.Window):
+    """The strip along the bottom: the cards, the header and the keys."""
+
+    def __init__(self):
+        super().__init__()
+        self.bg, self.fg = theme()
+        # the preview first, so it maps under this
+        self.pwin = Preview(self.bg, self.quit)
+        self.pwin.show_all()
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "dithershell-wallpapers")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        for edge in (GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(self, edge, True)
+        self.set_size_request(-1, BAND)
+        GtkLayerShell.set_exclusive_zone(self, -1)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        self.set_app_paintable(True)
+        screen = self.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+
+        self.area = Gtk.DrawingArea()
+        self.area.connect("draw", self.on_draw)
+        self.add(self.area)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.SCROLL_MASK
+                        | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.connect("key-press-event", self.on_key)
+        self.connect("button-press-event", self.on_press)
+        self.connect("scroll-event", self.on_scroll)
+        self.connect("motion-notify-event", self.on_motion)
+        self.drag_dest_set(Gtk.DestDefaults.ALL, [Gtk.TargetEntry.new("text/uri-list", 0, 0)],
+                           Gdk.DragAction.COPY)
+        self.connect("drag-data-received", self.on_drop)
+
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(2, min(6, (os.cpu_count() or 2) - 1)))
+        self.preview_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.pending = {}         # thumbnail key -> its job, not started yet maybe
+        self.before_search = None  # the card picked before typing, for when the search clears
+        self.lock = threading.Lock()
+        self.thumbs = {}          # (path, recipe tail or "") -> surface; None while being made
+        self.previews = {}        # same key -> a screen-sized surface
+        self.preview_key = None   # what the preview shows now
+        self.query = ""
+        self.confirm = None       # path waiting on "move to the trash?"
+        self.message = ""
+        self.hits = []            # (kind, value, polygon or rect) from the last draw
+        self.hover = None
+        self.veil = None
+        self.fade = None
+        self.masks = {}
+        self.sizes = {}
+        self.probe = None
+        self.backdrop = None
+        self.backdrop_for = None
+        self.header_hits = []
+        self.preview_timer = 0
+        self.anim = 0
+        self.palettize = None     # None: as dithershell-wallpaper has it
+        self.load()
+        cur = self.current()
+        self.sel = next((i for i, p in enumerate(self.shown) if p == cur), 0)
+        self.pos = float(self.sel)
+        self.request_around()
+        self.schedule_preview(0)
+        self.show_all()
+
+    # --- what there is ------------------------------------------------------------
+
+    def load(self):
+        self.folder = run("dithershell-wallpaper", "dir") or HOME + "/Pictures/Wallpapers"
+        self.subfolders = run("dithershell-wallpaper", "subfolders", "status") == "on"
+        self.have_palettize = bool(shutil.which("palettize"))
+        if self.palettize is None:
+            self.palettize = run("dithershell-wallpaper", "palettize", "status") == "on"
+        self.recipe = self.get_recipe()
+        self.files = [f for f in run("dithershell-wallpaper", "list").splitlines()
+                      if f.lower().endswith(IMAGE_EXT)]
+        if LOCK_MODE:
+            self.files.insert(0, MATCH)
+        self.filter()
+
+    def get_recipe(self):
+        """[mode, colours, cache tail] if the cards should be recoloured, else None.
+        The lock screen shows images as they are (or the desktop's, for match desktop)."""
+        if LOCK_MODE or not (self.palettize and self.have_palettize):
+            return None
+        r = run("dithershell-wallpaper", "recipe").splitlines()
+        if len(r) >= 3:
+            return r[:3]
+        # recolouring is off in the settings but on here: work out what it would be
+        tc = subprocess.run(
+            ["lua", "-e", '''local t = dofile(os.getenv("T")) local c = t.colors
+            local slot = os.getenv("SLOT")
+            print(t.name)
+            if c.blue ~= c.fg or c.green ~= c.fg then
+                print(c.bg .. "," .. (c[slot] or c.fg)) print("-" .. slot)
+            else print(c.bg .. "," .. c.fg) print("") end'''],
+            capture_output=True, text=True,
+            env={**os.environ, "T": os.path.join(CONF, "theme.lua"),
+                 "SLOT": run("dithershell-wallpaper", "colour", "status") or "fg"}).stdout.split("\n")
+        if len(tc) < 2 or not tc[1]:
+            return None
+        return ["ordered", tc[1], "%s-ordered%s" % (tc[0], tc[2] if len(tc) > 2 else "")]
+
+    def filter(self):
+        q = self.query.lower()
+        rel = lambda p: p if p == MATCH else os.path.relpath(p, self.folder)
+        self.shown = [p for p in self.files if q in rel(p).lower()]
+
+    def current(self):
+        link = LOCK_LINK if LOCK_MODE else SOURCE_LINK
+        try:
+            if LOCK_MODE and os.readlink(link) == "wallpaper":
+                return MATCH
+        except OSError:
+            return None
+        return os.path.realpath(link)
+
+    def real(self, path):
+        """The image a card stands for (match desktop: what the desktop shows)."""
+        return os.path.realpath(SHOWN_LINK) if path == MATCH else path
+
+    def tail(self):
+        return self.recipe[2] if self.recipe else ""
+
+    # --- thumbnails and previews, made in the background ----------------------------
+
+    def request_around(self):
+        """Make thumbnails, nearest the middle card first."""
+        # drop the jobs that haven't started, then queue again nearest first, so moving
+        # about or switching palettize doesn't wait behind the old queue
+        with self.lock:
+            for k, fut in list(self.pending.items()):
+                if fut.cancel():
+                    self.thumbs.pop(k, None)
+                    del self.pending[k]
+        order = sorted(range(len(self.shown)), key=lambda i: abs(i - self.sel))
+        tail, recipe = self.tail(), self.recipe
+        for i in order:
+            path = self.shown[i]
+            k = (path, tail)
+            with self.lock:
+                if k in self.thumbs:
+                    continue
+                self.thumbs[k] = None
+                self.pending[k] = self.pool.submit(self.thumb_job, path, tail, recipe)
+
+    def thumb_job(self, path, tail, recipe):
+        src = self.real(path)
+        plain = make_thumb(src, TW, TH, os.path.join(THUMBS, key_of(src) + ".png"))
+        out = plain
+        if plain and recipe:
+            out = make_recoloured(plain, recipe, os.path.join(THUMBS, "%s-%s.png" % (key_of(src), tail)))
+        with self.lock:
+            self.pending.pop((path, tail), None)
+        img = out and load_png(out)
+        if img is None:
+            return
+        # a copy ready at the side cards' size, so drawing them is a plain copy
+        side = cover(img, SW + SLANT * SH, SH)
+        GLib.idle_add(self.thumb_ready, (path, tail), (img, side))
+
+    def thumb_ready(self, k, pair):
+        with self.lock:
+            self.thumbs[k] = pair
+        self.queue_strip()
+        return False
+
+    def schedule_preview(self, delay=140):
+        if self.preview_timer:
+            GLib.source_remove(self.preview_timer)
+        self.preview_timer = GLib.timeout_add(delay, self.start_preview)
+
+    def start_preview(self):
+        self.preview_timer = 0
+        if not self.shown:
+            return False
+        path = self.shown[self.sel]
+        k = (path, self.tail())
+        if k in self.previews:
+            self.preview_key = k
+            if self.previews[k] is not None:
+                self.pwin.set(self.previews[k])
+            return False
+        self.previews[k] = None
+        self.preview_pool.submit(self.preview_job, path, self.tail(), self.recipe, k, *self.screen_size())
+        return False
+
+    def preview_job(self, path, tail, recipe, k, W, H):
+        src = self.real(path)
+        out = src
+        if recipe:
+            # the full-size recoloured copy if dithershell-wallpaper made one, else a half-size
+            # one blown up (the same cell size on screen)
+            base = os.path.splitext(os.path.basename(src))[0]
+            full = os.path.join(CACHE, "%s-%s.png" % (base, tail))
+            if os.path.exists(full):
+                out = full
+            else:
+                half = make_thumb(src, W // 2, H // 2, os.path.join(THUMBS, "%s-preview.png" % key_of(src)))
+                out = half and make_recoloured(half, recipe, os.path.join(
+                    THUMBS, "%s-preview-%s.png" % (key_of(src), tail)))
+        else:   # a screen-sized PNG, made once: quick to load next time
+            out = make_thumb(src, W, H, os.path.join(THUMBS, "%s-screen-%dx%d.png" % (key_of(src), W, H)))
+        img = out and load_png(out)
+        if img is None:
+            return
+        if (img.get_width(), img.get_height()) != (W, H):
+            img = cover(img, W, H, nearest=bool(recipe))
+        GLib.idle_add(self.preview_ready, k, img)
+
+    def preview_ready(self, k, s):
+        self.previews.pop(k, None)
+        self.previews[k] = s
+        # a screen-sized picture is 8 MB: keep the last few
+        done = [key for key, v in self.previews.items() if v is not None and key != self.preview_key and key != k]
+        for key in done[:-6]:
+            del self.previews[key]
+        if self.shown and k == (self.shown[self.sel], self.tail()):
+            self.preview_key = k
+            self.pwin.set(s)
+        return False
+
+    def screen_size(self):
+        a = self.pwin.get_allocation()
+        if a.width > 1:
+            return a.width, a.height
+        mon = Gdk.Display.get_default().get_monitor(0).get_geometry()
+        return mon.width, mon.height
+
+    # --- moving about --------------------------------------------------------------
+
+    def select(self, i):
+        if not self.shown:
+            return
+        i = max(0, min(len(self.shown) - 1, i))
+        self.confirm = None
+        if i != self.sel:
+            self.sel = i
+            self.message = ""
+            self.request_around()
+            self.schedule_preview()
+        if not self.anim:
+            self.last_frame = None
+            self.anim = self.area.add_tick_callback(self.step)
+        self.queue_strip()
+
+    def step(self, _w, clock):
+        """Each screen refresh: ease towards the picked card (by time, so it moves at
+        the same speed whatever the refresh rate)."""
+        now = clock.get_frame_time() / 1e6
+        dt = 1 / 60 if self.last_frame is None else min(0.1, now - self.last_frame)
+        self.last_frame = now
+        d = self.sel - self.pos
+        if abs(d) < 0.002:
+            self.pos = float(self.sel)
+            self.anim = 0
+            self.queue_strip()
+            return GLib.SOURCE_REMOVE
+        self.pos += d * (1 - math.exp(-dt * 15))
+        self.queue_strip()
+        return GLib.SOURCE_CONTINUE
+
+    def refilter(self, keep=None):
+        keep = keep if keep is not None else (self.shown[self.sel] if self.shown else None)
+        if not self.query and self.before_search:   # search cleared: back where it was
+            keep, self.before_search = self.before_search, None
+        self.filter()
+        self.sel = self.shown.index(keep) if keep in self.shown else 0
+        self.pos = float(self.sel)
+        self.request_around()
+        self.schedule_preview(60)
+        self.area.queue_draw()
+
+    # --- doing things ----------------------------------------------------------------
+
+    def choose(self):
+        if not self.shown:
+            return
+        path = self.shown[self.sel]
+        if os.environ.get("DS_WALLPAPERS_DRYRUN"):   # testing: say what it would do
+            print("would set", path, self.recipe and self.recipe[0] or "plain", flush=True)
+            return self.quit()
+        if LOCK_MODE:
+            if path == MATCH:
+                tmp = LOCK_LINK + ".new"
+                if os.path.lexists(tmp):
+                    os.remove(tmp)
+                os.symlink("wallpaper", tmp)
+                os.replace(tmp, LOCK_LINK)
+            else:
+                tmp = LOCK_LINK + ".new"
+                if os.path.lexists(tmp):
+                    os.remove(tmp)
+                os.symlink(path, tmp)
+                os.replace(tmp, LOCK_LINK)
+            subprocess.Popen(["sh", "-c", '[ -w /var/lib/dithershell/sddm ] && dithershell-sddm sync'],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        else:
+            cmd = ["dithershell-wallpaper", "set", path]
+            if self.have_palettize:
+                cmd += ["palettize", self.recipe[0] if self.recipe else "off"]
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.quit()
+
+    def quit(self):
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.preview_pool.shutdown(wait=False, cancel_futures=True)
+        Gtk.main_quit()
+
+    def toggle_palettize(self):
+        if LOCK_MODE or not self.have_palettize:
+            return
+        self.palettize = not self.palettize
+        self.recipe = self.get_recipe()
+        self.request_around()
+        self.schedule_preview(0)
+        self.area.queue_draw()
+
+    def toggle_subfolders(self):
+        run("dithershell-wallpaper", "subfolders", "off" if self.subfolders else "on")
+        self.reload()
+
+    def reload(self, keep=None):
+        keep = keep or (self.shown[self.sel] if self.shown else None)
+        self.load()
+        self.refilter(keep)
+
+    def ask_trash(self):
+        if not self.shown or self.shown[self.sel] == MATCH:
+            return
+        path = self.shown[self.sel]
+        if path == os.path.realpath(SOURCE_LINK) or path == os.path.realpath(LOCK_LINK):
+            self.message = "that one's in use, pick another first"
+        else:
+            self.confirm = path
+        self.area.queue_draw()
+
+    def trash(self):
+        path, self.confirm = self.confirm, None
+        try:
+            Gio.File.new_for_path(path).trash(None)
+            self.message = "moved %s to the trash" % os.path.basename(path)
+        except GLib.Error as e:
+            self.message = "couldn't: %s" % e.message
+        i = self.sel
+        self.load()
+        self.filter()
+        self.sel = max(0, min(i, len(self.shown) - 1))
+        self.pos = float(self.sel)
+        self.request_around()
+        self.schedule_preview(0)
+        self.area.queue_draw()
+
+    def copy_in(self, paths):
+        """Copy images into the folder (a number on the end if the name's taken)."""
+        os.makedirs(self.folder, exist_ok=True)
+        last, n = None, 0
+        for p in paths:
+            if not (os.path.isfile(p) and p.lower().endswith(IMAGE_EXT)):
+                continue
+            name, ext = os.path.splitext(os.path.basename(p))
+            dest = os.path.join(self.folder, name + ext)
+            k = 2
+            while os.path.exists(dest):
+                if os.path.realpath(dest) == os.path.realpath(p):
+                    break
+                dest = os.path.join(self.folder, "%s-%d%s" % (name, k, ext))
+                k += 1
+            if not os.path.exists(dest):
+                shutil.copy2(p, dest)
+            last, n = dest, n + 1
+        if n:
+            self.query = ""
+            self.message = "added %d" % n if n > 1 else "added %s" % os.path.basename(last)
+            self.reload(last)
+        return n
+
+    def dialog(self, title, action, multiple=False):
+        """A file chooser. This covers the screen, so it hides while the chooser is up."""
+        self.hide()
+        self.pwin.hide()
+        d = Gtk.FileChooserDialog(title=title, action=action)
+        d.add_buttons("cancel", Gtk.ResponseType.CANCEL, "open" if action == Gtk.FileChooserAction.OPEN
+                      else "choose", Gtk.ResponseType.ACCEPT)
+        d.set_select_multiple(multiple)
+        if action == Gtk.FileChooserAction.OPEN:
+            f = Gtk.FileFilter()
+            f.set_name("images")
+            for e in IMAGE_EXT:
+                f.add_pattern("*" + e)
+                f.add_pattern("*" + e.upper())
+            d.add_filter(f)
+            d.set_current_folder(HOME + "/Pictures" if os.path.isdir(HOME + "/Pictures") else HOME)
+        else:
+            d.set_current_folder(self.folder if os.path.isdir(self.folder) else HOME)
+        got = d.run() == Gtk.ResponseType.ACCEPT and d.get_filenames()
+        d.destroy()
+        self.pwin.show_all()
+        self.hide()   # mapped again after the preview, so it's on top
+        self.show_all()
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        return got or []
+
+    def add_images(self):
+        got = self.dialog("add wallpapers", Gtk.FileChooserAction.OPEN, multiple=True)
+        if got and not self.copy_in(got):
+            self.message = "no images there"
+
+    def pick_folder(self):
+        got = self.dialog("wallpaper folder", Gtk.FileChooserAction.SELECT_FOLDER)
+        if got:
+            run("dithershell-wallpaper", "dir", got[0])
+            self.query = ""
+            self.message = ""
+            self.reload()
+
+    def on_drop(self, _w, _ctx, _x, _y, data, _info, _time):
+        paths = [Gio.File.new_for_uri(u).get_path() for u in data.get_uris()]
+        if not self.copy_in([p for p in paths if p]):
+            self.message = "no images there"
+            self.area.queue_draw()
+
+    # --- input ---------------------------------------------------------------------
+
+    def on_key(self, _w, ev):
+        k = ev.keyval
+        ctrl = ev.state & Gdk.ModifierType.CONTROL_MASK
+        if self.confirm:
+            if k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_y):
+                self.trash()
+            else:
+                self.confirm = None
+                self.area.queue_draw()
+            return True
+        if k == Gdk.KEY_Escape:
+            if self.query:
+                self.query = ""
+                self.refilter()
+            else:
+                self.quit()
+        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self.choose()
+        elif k in (Gdk.KEY_Left, Gdk.KEY_Up) or (k == Gdk.KEY_Tab and ev.state & Gdk.ModifierType.SHIFT_MASK) \
+                or k == Gdk.KEY_ISO_Left_Tab:
+            self.select(self.sel - 1)
+        elif k in (Gdk.KEY_Right, Gdk.KEY_Down, Gdk.KEY_Tab):
+            self.select(self.sel + 1)
+        elif k == Gdk.KEY_Home:
+            self.select(0)
+        elif k == Gdk.KEY_End:
+            self.select(len(self.shown) - 1)
+        elif k == Gdk.KEY_Page_Up:
+            self.select(self.sel - 5)
+        elif k == Gdk.KEY_Page_Down:
+            self.select(self.sel + 5)
+        elif k == Gdk.KEY_Delete:
+            self.ask_trash()
+        elif ctrl and k == Gdk.KEY_o:
+            self.add_images()
+        elif ctrl and k == Gdk.KEY_f:
+            self.pick_folder()
+        elif ctrl and k == Gdk.KEY_s:
+            self.toggle_subfolders()
+        elif ctrl and k == Gdk.KEY_p:
+            self.toggle_palettize()
+        elif ctrl and k == Gdk.KEY_q:
+            self.quit()
+        elif k == Gdk.KEY_BackSpace:
+            if self.query:
+                self.query = self.query[:-1]
+                self.refilter()
+        elif not ctrl:
+            ch = chr(Gdk.keyval_to_unicode(k)) if Gdk.keyval_to_unicode(k) else ""
+            if ch and ch.isprintable():
+                if not self.query and self.shown:
+                    self.before_search = self.shown[self.sel]
+                self.query += ch
+                self.message = ""
+                self.refilter()
+        return True
+
+    def hit(self, x, y):
+        for kind, value, shape in reversed(self.hits):
+            if kind == "card" and inside(shape, x, y):
+                return kind, value
+            if kind != "card" and shape[0] <= x <= shape[0] + shape[2] and shape[1] <= y <= shape[1] + shape[3]:
+                return kind, value
+        return None
+
+    def on_press(self, _w, ev):
+        if ev.button != 1 or ev.type != Gdk.EventType.BUTTON_PRESS:
+            return True
+        h = self.hit(ev.x, ev.y + self.screen_size()[1] - BAND)
+        if h is None:
+            return True
+        kind, value = h
+        if kind == "card":
+            if value == self.sel:
+                self.choose()
+            else:
+                self.select(value)
+        elif kind == "chip":
+            {"palettize": self.toggle_palettize, "subfolders": self.toggle_subfolders,
+             "add": self.add_images, "folder": self.pick_folder, "close": self.quit,
+             "yes": self.trash, "no": lambda: setattr(self, "confirm", None)}[value]()
+            self.area.queue_draw()
+        return True
+
+    def on_motion(self, _w, ev):
+        h = self.hit(ev.x, ev.y + self.screen_size()[1] - BAND)
+        if h != self.hover:
+            self.hover = h
+            self.area.queue_draw()
+        return False
+
+    def on_scroll(self, _w, ev):
+        if ev.direction == Gdk.ScrollDirection.SMOOTH:
+            d = ev.delta_y or ev.delta_x
+            self.scroll_acc = getattr(self, "scroll_acc", 0) + d
+            if abs(self.scroll_acc) >= 1:
+                self.select(self.sel + (1 if self.scroll_acc > 0 else -1))
+                self.scroll_acc = 0
+        elif ev.direction in (Gdk.ScrollDirection.DOWN, Gdk.ScrollDirection.RIGHT):
+            self.select(self.sel + 1)
+        elif ev.direction in (Gdk.ScrollDirection.UP, Gdk.ScrollDirection.LEFT):
+            self.select(self.sel - 1)
+        return True
+
+    # --- drawing ---------------------------------------------------------------------
+
+    def band_veil(self, W, H):
+        """The band behind the strip: the theme background, thin at the top and dense at
+        the bottom, in Bayer cells (built once)."""
+        if self.veil is None or self.veil.get_width() != W:
+            # one byte a cell, a row at a time: the Bayer pattern repeats every 8 cells
+            cols, rows = W // CELL + 1, BAND // CELL
+            stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_A8, cols)
+            data = bytearray(stride * rows)
+            for cy in range(rows):
+                t = cy / rows
+                # solid under the bottom line, so its text reads over any image
+                share = 1.0 if cy * CELL > BAND - 66 else (
+                    min(0.9, 0.15 + t * 1.1) if t > 0.06 else t / 0.06 * 0.15)
+                unit = bytes(255 if bayer(cx, cy) < share else 0 for cx in range(8))
+                data[cy * stride:cy * stride + cols] = (unit * (cols // 8 + 1))[:cols]
+            small = cairo.ImageSurface.create_for_data(data, cairo.FORMAT_A8, cols, rows, stride)
+            big = cairo.ImageSurface(cairo.FORMAT_A8, W, BAND)
+            c = cairo.Context(big)
+            c.scale(CELL, CELL)
+            c.set_source_surface(small, 0, 0)
+            c.get_source().set_filter(cairo.FILTER_NEAREST)
+            c.paint()
+            self.veil = big
+        return self.veil
+
+    def dither_mask(self, level):
+        """A tile where a share `level` (in 1/16ths) of the cells are set."""
+        if level not in self.masks:
+            s = cairo.ImageSurface(cairo.FORMAT_A8, 64, 64)
+            cr = cairo.Context(s)
+            for cy in range(64 // CELL):
+                for cx in range(64 // CELL):
+                    if bayer(cx, cy) < level / 16:
+                        cr.rectangle(cx * CELL, cy * CELL, CELL, CELL)
+            cr.fill()
+            p = cairo.SurfacePattern(s)
+            p.set_extend(cairo.EXTEND_REPEAT)
+            self.masks[level] = p
+        return self.masks[level]
+
+    def fade_mask(self, W, h):
+        """Bayer cells that thicken towards the screen's sides: the cards break up into
+        the background further out. Built once; it depends only on x."""
+        if self.fade is None or self.fade.get_width() != W:
+            cols, rows = W // CELL + 1, h // CELL + 1
+            share = []
+            for cx in range(cols):
+                f = max(0.0, (abs(cx * CELL - W / 2) - TW / 2 - 40) / (W / 2 - TW / 2))
+                share.append(min(15 / 16, f * 18 / 16))
+            stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_A8, cols)
+            pattern = [bytes(255 if bayer(cx, cy) < share[cx] else 0 for cx in range(cols)) for cy in range(8)]
+            data = bytearray(stride * rows)
+            for cy in range(rows):
+                data[cy * stride:cy * stride + cols] = pattern[cy & 7]
+            small = cairo.ImageSurface.create_for_data(data, cairo.FORMAT_A8, cols, rows, stride)
+            big = cairo.ImageSurface(cairo.FORMAT_A8, W, h)
+            c = cairo.Context(big)
+            c.scale(CELL, CELL)
+            c.set_source_surface(small, 0, 0)
+            c.get_source().set_filter(cairo.FILTER_NEAREST)
+            c.paint()
+            self.fade = big
+        return self.fade
+
+    def queue_strip(self):
+        self.area.queue_draw()
+
+    def card_geometry(self, i, W, base_y):
+        d = i - self.pos
+        t = max(0.0, 1.0 - abs(d))
+        w = SW + (TW - SW) * t
+        h = SH + (TH - SH) * t
+        a = abs(d)
+        first = TW / 2 + GAP + SW / 2
+        off = a * first if a <= 1 else first + (a - 1) * (SW + GAP)
+        cx = W / 2 + math.copysign(off, d)
+        cy = base_y
+        k = SLANT * h / 2
+        poly = [(cx - w / 2 + k, cy - h / 2), (cx + w / 2 + k, cy - h / 2),
+                (cx + w / 2 - k, cy + h / 2), (cx - w / 2 - k, cy + h / 2)]
+        return poly, w, h, cx, cy, off
+
+    def backdrop_state(self):
+        hover = self.hover if self.hover and self.hover[0] == "chip" and self.hover[1] not in ("yes", "no") else None
+        return (self.query, len(self.shown), len(self.files), self.palettize, self.subfolders,
+                hover, self.message, self.folder, self.screen_size())
+
+    def build_backdrop(self, W, H):
+        """The preview, the band, the header and the bottom line, as one picture: it
+        changes only when one of them does, not as the cards move."""
+        s = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, BAND)
+        cr = cairo.Context(s)
+        bg, fg = self.bg, self.fg
+        self.header_hits = []
+        top = H - BAND
+        cr.translate(0, -top)   # drawn in screen coordinates
+        cr.set_source_rgb(*bg)
+        cr.mask_surface(self.band_veil(W, H), 0, top)
+
+        # header: what this is, the folder, search, and switches
+        x = 48
+        y = top + 34
+        title = "lock screen" if LOCK_MODE else "wallpaper"
+        tw, th = self.text_size(title, 22, bold=True)
+        self.boxed(cr, x - 10, y - 4, tw + 20, 40)
+        self.text(cr, title, x, y, 22, bold=True)
+        folder = self.folder.replace(HOME, "~", 1)
+        n = len(self.shown) - (1 if LOCK_MODE and MATCH in self.shown else 0)
+        total = len(self.files) - (1 if LOCK_MODE else 0)
+        count = "%d" % total if not self.query else "%d of %d" % (n, total)
+        info = "%s  ·  %s" % (folder, count)
+        iw, _ = self.text_size(info, 13)
+        self.boxed(cr, x + tw + 10, y - 4, iw + 24, 40)
+        self.text(cr, info, x + tw + 22, y + 8, 13)
+
+        chips = []
+        if not LOCK_MODE and self.have_palettize:
+            chips.append(("palettize", "palettize", self.palettize))
+        chips += [("subfolders", "subfolders", self.subfolders), ("folder", "folder", None),
+                  ("add", "add", None), ("close", "close", None)]
+        cx = W - 48
+        for key, label, on in reversed(chips):
+            cw = self.text_size(label, 13)[0] + 28
+            cx -= cw
+            self.chip(cr, cx, y, cw, 32, label, on, ("chip", key) == self.hover)
+            self.header_hits.append(("chip", key, (cx, y, cw, 32)))
+            cx -= 10
+
+        # bottom line: search on the left, keys on the right
+        y = H - 34
+        if self.query:
+            self.text(cr, "search: %s_" % self.query, 48, y, 14, bold=True)
+        elif self.message:
+            self.text(cr, self.message, 48, y, 14)
+        else:
+            self.text(cr, "type to search", 48, y, 14, alpha=0.6)
+        keys = "\u2190 \u2192 move   enter set   del trash   ctrl+o add   ctrl+f folder   esc close"
+        kw, _ = self.text_size(keys, 13)
+        self.text(cr, keys, W - 48 - kw, y + 1, 13, alpha=0.7)
+        s.flush()
+        return s
+
+    def on_draw(self, _w, cr):
+        W, H = self.screen_size()
+        bg, fg = self.bg, self.fg
+        state = self.backdrop_state()
+        if state != self.backdrop_for:
+            self.backdrop = self.build_backdrop(W, H)
+            self.backdrop_for = state
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_surface(self.backdrop, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        self.hits = list(self.header_hits)
+        top = H - BAND
+        cr.translate(0, -top)   # the rest is in screen coordinates
+        folder = self.folder.replace(HOME, "~", 1)
+        moving = self.anim != 0
+
+        # the cards, outside in, the middle one last
+        base_y = top + 100 + TH / 2
+        order = []
+        for i in range(len(self.shown)):
+            poly, w, h, ccx, ccy, off = self.card_geometry(i, W, base_y)
+            if off - w > W / 2 + 60:
+                continue
+            order.append((abs(i - self.pos), i, poly, w, h, off))
+        order.sort(reverse=True)
+        cur = self.current()
+        tail = self.tail()
+        strip_y = int(base_y - TH / 2 - 12)
+        strip_h = TH + 24
+        fade = self.fade_mask(W, strip_h)
+        clear = TW / 2 + 40   # px either side of the middle where nothing fades
+        for _d, i, poly, w, h, off in order:
+            path = self.shown[i]
+            pair = self.thumbs.get((path, tail))
+            if pair is None and tail:   # the plain one meanwhile, if it's there
+                pair = self.thumbs.get((path, ""))
+            xs = [p[0] for p in poly]
+            bx, bw = min(xs), max(xs) - min(xs)
+            self.path(cr, poly)
+            cr.save()
+            cr.clip()
+            if pair is None:
+                cr.set_source_rgb(*bg)
+                cr.paint()
+                cr.set_source_rgb(*fg)
+                cr.mask(self.dither_mask(3))
+            elif h == SH:   # a side card: its ready-sized copy
+                cr.set_source_surface(pair[1], round(bx), round(poly[0][1]))
+                cr.get_source().set_filter(cairo.FILTER_NEAREST)
+                cr.paint()
+            else:
+                img = pair[0]
+                sc = max(bw / img.get_width(), h / img.get_height())
+                cr.translate(bx + (bw - img.get_width() * sc) / 2, poly[0][1] + (h - img.get_height() * sc) / 2)
+                cr.scale(sc, sc)
+                cr.set_source_surface(img, 0, 0)
+                cr.get_source().set_filter(cairo.FILTER_FAST if moving else (
+                    cairo.FILTER_NEAREST if tail and sc >= 0.99 else cairo.FILTER_GOOD))
+                cr.paint()
+                cr.identity_matrix()
+            # further out, the cards break up into the background (the middle never does)
+            if max(abs(x - W / 2) for x in xs) > clear:
+                cr.set_source_rgb(*bg)
+                cr.mask_surface(fade, 0, strip_y)
+            cr.restore()
+        for _d, i, poly, w, h, off in order:
+            path = self.shown[i]
+            selected = i == self.sel and abs(self.pos - self.sel) < 0.5
+            if selected:
+                cr.set_source_rgb(*bg)
+                cr.set_line_width(10)
+                self.path(cr, poly)
+                cr.stroke()
+                cr.set_source_rgb(*fg)
+                cr.set_line_width(4)
+                self.path(cr, grow(poly, 5))
+                cr.stroke()
+                cr.set_line_width(2)
+                self.path(cr, grow(poly, -4))
+                cr.stroke()
+            else:
+                cr.set_source_rgb(*fg)
+                cr.set_line_width(2)
+                self.path(cr, poly)
+                cr.stroke()
+            if path == cur:   # the one in use: a tag on its top edge
+                tag = "in use"
+                tw2, th2 = self.text_size(tag, 11)
+                tx, ty = poly[0][0] + 10, poly[0][1] - 1
+                cr.set_source_rgb(*fg)
+                cr.rectangle(tx, ty, tw2 + 12, th2 + 4)
+                cr.fill()
+                self.text(cr, tag, tx + 6, ty + 2, 11, colour=bg)
+            self.hits.append(("card", i, poly))
+
+        # under the strip: the name, or what's going on
+        y = base_y + TH / 2 + 16
+        if self.confirm:
+            msg = "move %s to the trash?" % os.path.basename(self.confirm)
+            mw = self.text_size(msg, 15)[0]
+            bx = W / 2 - (mw + 20 + 70 + 10 + 70) / 2
+            self.text(cr, msg, bx, y + 6, 15)
+            bx += mw + 20
+            for key, label in (("yes", "trash"), ("no", "keep")):
+                self.chip(cr, bx, y, 70, 32, label, key == "yes", ("chip", key) == self.hover)
+                self.hits.append(("chip", key, (bx, y, 70, 32)))
+                bx += 80
+        elif self.shown:
+            path = self.shown[self.sel]
+            name = path if path == MATCH else os.path.relpath(path, self.folder)
+            nw, nh = self.text_size(name, 15, bold=True)
+            self.boxed(cr, W / 2 - nw / 2 - 12, y, nw + 24, nh + 10)
+            self.text(cr, name, W / 2 - nw / 2, y + 5, 15, bold=True)
+        else:
+            msg = "nothing matches \u201c%s\u201d" % self.query if self.query else \
+                "no images in %s. add some, or pick another folder" % folder
+            mw, _ = self.text_size(msg, 15)
+            self.text(cr, msg, W / 2 - mw / 2, base_y - 10, 15)
+
+        return True
+
+    def boxed(self, cr, x, y, w, h):
+        cr.set_source_rgb(*self.bg)
+        cr.rectangle(x, y, w, h)
+        cr.fill()
+
+    def path(self, cr, poly):
+        cr.move_to(*poly[0])
+        for p in poly[1:]:
+            cr.line_to(*p)
+        cr.close_path()
+
+    def chip(self, cr, x, y, w, h, label, on, hover):
+        cr.set_source_rgb(*(self.fg if on or hover else self.bg))
+        cr.rectangle(x, y, w, h)
+        cr.fill()
+        cr.set_source_rgb(*self.fg)
+        cr.set_line_width(2)
+        cr.rectangle(x + 1, y + 1, w - 2, h - 2)
+        cr.stroke()
+        lw, lh = self.text_size(label, 13)
+        self.text(cr, label, x + (w - lw) / 2, y + (h - lh) / 2, 13, colour=self.bg if on or hover else self.fg)
+
+    def layout(self, cr, s, size, bold=False):
+        layout = PangoCairo.create_layout(cr)
+        layout.set_font_description(Pango.FontDescription.from_string(
+            "%s %s %d" % (FONT, "Bold" if bold else "", size)))
+        layout.set_text(s, -1)
+        return layout
+
+    def text_size(self, s, size, bold=False):
+        k = (s, size, bold)
+        if k not in self.sizes:
+            if self.probe is None:
+                self.probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1))
+            self.sizes[k] = self.layout(self.probe, s, size, bold).get_pixel_size()
+        return self.sizes[k]
+
+    def text(self, cr, s, x, y, size, bold=False, alpha=1.0, colour=None):
+        layout = self.layout(cr, s, size, bold)
+        c = colour or self.fg
+        cr.set_source_rgba(c[0], c[1], c[2], alpha)
+        cr.move_to(x, y)
+        PangoCairo.show_layout(cr, layout)
+        return layout.get_pixel_size()
+
+
+def grow(poly, n):
+    """The parallelogram poly made n px bigger all round (smaller if n < 0)."""
+    (x0, y0), (x1, _), (x2, y2), (x3, _) = poly
+    k = (x0 - x3) / (y2 - y0) if y2 != y0 else 0
+    y0, y2 = y0 - n, y2 + n
+    left_top, right_top = x0 - n + k * n, x1 + n + k * n
+    left_bot, right_bot = x3 - n - k * n, x2 + n - k * n
+    return [(left_top, y0), (right_top, y0), (right_bot, y2), (left_bot, y2)]
+
+
+def inside(poly, x, y):
+    (x0, y0), (x1, _), (x2, y2), (x3, _) = poly
+    if not (y0 <= y <= y2):
+        return False
+    t = (y - y0) / (y2 - y0) if y2 != y0 else 0
+    left = x0 + (x3 - x0) * t
+    right = x1 + (x2 - x1) * t
+    return left <= x <= right
+
+
+def main():
+    try:
+        win = Picker()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        sys.exit(3)
+    win.connect("destroy", lambda *_: Gtk.main_quit())
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

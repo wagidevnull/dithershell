@@ -1,9 +1,18 @@
 #!/bin/sh
 # Desktop and lock screen wallpaper, with optional palettize recolouring to the theme.
-#   dithershell-wallpaper              pick the desktop wallpaper with rofi
+#   dithershell-wallpaper              pick the desktop wallpaper (the picker, scripts/wallpapers;
+#                                      rofi if it can't run)
 #   dithershell-wallpaper --lock       pick the lock screen wallpaper ("match desktop" follows
 #                                      the desktop, recolouring included)
-#   dithershell-wallpaper set FILE     use FILE as the desktop wallpaper
+#   dithershell-wallpaper set FILE [palettize MODE|off]
+#                                      use FILE as the desktop wallpaper (and turn recolouring
+#                                      on or off at the same time)
+#   dithershell-wallpaper dir [PATH]   print the wallpaper folder, or change it
+#   dithershell-wallpaper subfolders on | off | status
+#                                      include images in folders inside it
+#   dithershell-wallpaper list         every image in the folder, one path a line
+#   dithershell-wallpaper recipe       how a wallpaper gets recoloured now: the mode, the
+#                                      colours and the cache name's tail; nothing if off
 #   dithershell-wallpaper apply        show the picked wallpaper, recoloured if palettize is on
 #                                      (look.lua runs this at every reload, so a theme change
 #                                      recolours it)
@@ -22,9 +31,14 @@
 #   palettize          palettize mode, if recolouring is on
 #   palettize-colour   the SLOT for full-colour themes
 #   lock-wallpaper     hyprlock's wallpaper (a link to "wallpaper" = match desktop)
+#   wallpaper-dir      the folder, if not ~/Pictures/Wallpapers ($WALLPAPER_DIR wins)
+#   wallpaper-subfolders  present: images in folders inside it count too
 
-dir="${WALLPAPER_DIR:-$HOME/Pictures/Wallpapers}"
 conf="$HOME/.config/dithershell"
+dir=$(head -n1 "$conf/wallpaper-dir" 2>/dev/null)
+dir="${WALLPAPER_DIR:-${dir:-$HOME/Pictures/Wallpapers}}"
+depth=1
+[ -e "$conf/wallpaper-subfolders" ] && depth=8
 source_link="$conf/wallpaper-source"
 shown="$conf/wallpaper"
 mode_file="$conf/palettize"
@@ -116,10 +130,44 @@ apply() {
     fi
 }
 
+images() {
+    find "$dir" -maxdepth $depth -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
+        -not -path '*/.*' 2>/dev/null | sort -V
+}
+
 case "$1" in
     apply) apply; r=$?; sddm_sync; exit $r ;;
+    dir)
+        if [ -n "$2" ]; then
+            [ -d "$2" ] || { echo "no such folder: $2" >&2; exit 1; }
+            mkdir -p "$conf"; readlink -f "$2" > "$conf/wallpaper-dir"
+        else
+            printf '%s\n' "$dir"
+        fi
+        exit ;;
+    subfolders)
+        case "$2" in
+            on) mkdir -p "$conf"; touch "$conf/wallpaper-subfolders" ;;
+            off) rm -f "$conf/wallpaper-subfolders" ;;
+            status) [ $depth -gt 1 ] && echo on || echo off ;;
+            *) echo "usage: dithershell-wallpaper subfolders on | off | status" >&2; exit 2 ;;
+        esac
+        exit ;;
+    list) images; exit ;;
+    recipe)
+        mode=$(palettize_mode) && command -v palettize >/dev/null || exit 0
+        tc=$(theme_colours)
+        printf '%s\n%s\n%s\n' "$mode" "$(printf '%s\n' "$tc" | sed -n 2p)" \
+            "$(printf '%s\n' "$tc" | sed -n 1p)-$mode$(printf '%s\n' "$tc" | sed -n 3p)"
+        exit ;;
     set)
         [ -f "$2" ] || { echo "no such file: $2" >&2; exit 1; }
+        if [ "$3" = palettize ]; then
+            case "$4" in
+                off) rm -f "$mode_file" ;;
+                dither|ordered|smooth|flat) mkdir -p "$conf"; printf '%s\n' "$4" > "$mode_file" ;;
+            esac
+        fi
         ln -sfn "$(readlink -f "$2")" "$source_link"
         apply; r=$?; sddm_sync; exit $r ;;
     colour)
@@ -157,6 +205,12 @@ esac
 
 lock=
 [ "$1" = "--lock" ] && lock=1
+# the picker; rofi below if it can't start (no GTK layer shell, say)
+picker="$(dirname "$(readlink -f "$0")")/../config/hypr/scripts/wallpapers"
+if [ -x "$picker" ] && [ -z "$DS_WALLPAPER_ROFI" ]; then
+    "$picker" ${lock:+--lock} && exit 0
+    [ $? -eq 3 ] || exit 0   # 3: it couldn't open
+fi
 pal=$(palettize_mode >/dev/null && echo on || echo off)
 
 choice=$(
@@ -166,10 +220,8 @@ choice=$(
         elif command -v palettize >/dev/null; then
             printf 'palettize: %s\n' "$pal"
         fi
-        find "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
-            -printf '%f\n' | sort -V |
-        while IFS= read -r f; do
-            printf '%s\0icon\037%s\n' "$f" "$dir/$f"
+        images | while IFS= read -r f; do
+            printf '%s\0icon\037%s\n' "${f#"$dir"/}" "$f"
         done
     } |
     rofi -dmenu -i -show-icons -p "${lock:+lock }wallpaper" \
