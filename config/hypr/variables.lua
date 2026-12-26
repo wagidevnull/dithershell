@@ -141,6 +141,7 @@ return {
     kbSwitcher                 = "ALT + Tab",
     kbSwitcherBack             = "ALT + SHIFT + Tab",
     kbShowSidebar              = "SUPER + N",
+    kbQuickNote                = "SUPER + SHIFT + N",
     kbClearNotifs              = "CTRL + ALT + C",
     kbShowPanels               = "SUPER + K",
     kbLock                     = "SUPER + L",

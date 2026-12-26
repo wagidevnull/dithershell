@@ -60,6 +60,7 @@ create_bind(vars.kbLogout, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/s
 create_bind(vars.kbOverview, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/overview")) -- again closes it
 create_bind(vars.kbSwitcher, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/switcher")) -- again: next window
 create_bind(vars.kbSwitcherBack, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/switcher prev"))
+create_bind(vars.kbQuickNote, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/widgets note")) -- the sticky note in front (again sends it back)
 create_bind(vars.kbShowSidebar, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/bar-popup notifications")) -- the list (again closes it)
 create_bind(vars.kbClearNotifs, hl.dsp.exec_cmd("makoctl dismiss --all"), locked)
 create_bind(vars.kbShowPanels, hl.dsp.exec_cmd("pkill -u $(id -u) -USR1 -x waybar")) -- toggle the bar
@@ -313,6 +314,7 @@ local help = {
     { "toggle bar",                   vars.kbShowPanels },
     { "restart bar",                  "CTRL + SUPER + ALT + R" },
     { "notifications",                vars.kbShowSidebar },
+    { "sticky note",                  vars.kbQuickNote },
     { "clear notifications",          vars.kbClearNotifs },
 }
 

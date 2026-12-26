@@ -48,11 +48,16 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   pick a network (with the password, if it needs one) or a paired device.
   Right-click opens that page in settings.
 - The lock screen shows the battery and the weather under the password field.
-- Desktop widgets: a clock (digital or analog), a calendar, weather, system, now
-  playing, a visualizer and any terminal program (fastfetch, lavat, cmatrix), as many of each
+- Desktop widgets: a clock (digital or analog), a calendar, sticky notes, weather,
+  system, now playing, a visualizer and any terminal program (fastfetch, lavat, cmatrix), as many of each
   as you like. `/widgets` (or settings > widgets) opens the editor to add,
   move, resize and set up each one. Outside the editor they stay put and clicks go
   through them. A visualizer can run the full width of the screen, bars up or down.
+  Sticky notes are the exception: they sit behind your windows, but you can click
+  one to type, drag its striped top to move it and its folded corner to resize it.
+  Super+Shift+N brings a note in front of everything to jot something down (and
+  makes one if there's none). Each note is a plain text file in
+  `~/.config/dithershell/notes`.
 - The about page in settings checks GitHub for a newer dithershell and can pull it.
 - `dithershell-settings`, `/settings` in the launcher, or the button left of the
   workspaces opens the settings
@@ -75,6 +80,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 | Alt+Tab | window switcher (hold Alt, tap Tab, let go) |
 | Super+V / Super+Period | clipboard / emoji |
 | Super+N | notifications (the list of ones you've had) |
+| Super+Shift+N | sticky note, in front of everything (again or Esc sends it back) |
 | Print, Super+Shift+S | screenshot, region screenshot (click the notification to draw on it) |
 | Ctrl+Alt+Delete | session menu |
 | Super+Shift+E | log out (asks first) |

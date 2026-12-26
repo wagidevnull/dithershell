@@ -30,12 +30,13 @@ CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.con
 SETTINGS = os.environ.get("DS_WIDGETS_SETTINGS") or os.path.join(CONF, "widgets")   # (testing: another file)
 LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-widgets.lock")
 
-if sys.argv[1:] in (["reload"], ["edit"]):
+if sys.argv[1:] in (["reload"], ["edit"], ["note"]):
+    sig = {"reload": signal.SIGUSR1, "edit": signal.SIGUSR2, "note": signal.SIGRTMIN + 3}[sys.argv[1]]
     try:
-        os.kill(int(open(LOCK).read().strip()), signal.SIGUSR1 if sys.argv[1] == "reload" else signal.SIGUSR2)
+        os.kill(int(open(LOCK).read().strip()), sig)
     except (OSError, ValueError):
-        if sys.argv[1] == "edit":   # not running yet: start it in the editor
-            os.execv(sys.executable, [sys.executable, os.path.realpath(__file__), "--edit"])
+        if sys.argv[1] != "reload":   # not running yet: start it, in the editor or with the note up
+            os.execv(sys.executable, [sys.executable, os.path.realpath(__file__), "--" + sys.argv[1]])
     sys.exit(0)
 
 _lock = open(LOCK, "a+")
@@ -73,7 +74,7 @@ SNAP = 16       # px from a screen edge that a widget snaps to it
 STYLES = ["framed", "dithered", "bare"]
 KIND_NAMES = [("clock", "clock"), ("analog", "analog clock"), ("calendar", "calendar"), ("weather", "weather"),
               ("system", "system"), ("media", "now playing"), ("visualizer", "visualizer"),
-              ("terminal", "terminal")]
+              ("terminal", "terminal"), ("note", "sticky note")]
 
 
 def read_settings():
@@ -1030,7 +1031,428 @@ class Terminal(Widget):
         super().remove()
 
 
-KINDS = {"clock": Clock, "analog": Analog, "calendar": Calendar, "weather": Weather, "system": System, "media": Media,
+def hypr_cursor():
+    """The pointer, from Hyprland's socket (quick enough to ask every frame); or None."""
+    import socket
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "hypr",
+                        os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket.sock")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sk:
+            sk.settimeout(0.2)
+            sk.connect(path)
+            sk.sendall(b"j/cursorpos")
+            data = b""
+            while True:
+                part = sk.recv(4096)
+                if not part:
+                    break
+                data += part
+        c = json.loads(data)
+        return c["x"], c["y"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+NOTES = os.path.join(CONF, "notes")
+STRIPE = 22    # the note's title strip: drag it to move the note
+FOLD = 18      # the folded corner: drag it to resize
+BOX = 14       # the close box, at the right of the strip
+SHADOW = 6
+
+
+class Note(Widget):
+    """A sticky note: paper with a striped strip along the top, a folded corner and a
+    dithered shadow. It sits behind windows, but unlike the other widgets it takes the
+    pointer: click to type, drag the strip to move it, the corner to resize it.
+    Super+Shift+N (widgets note) brings it in front of everything to jot something
+    down; Esc or the key again sends it back. The text is a plain file in
+    ~/.config/dithershell/notes, saved as you type."""
+    every = 2000
+    options = [("font", "text size", [(11, "small"), (13, "medium"), (16, "large")], 13),
+               ("rules", "lines", [(True, "show"), (False, "hide")], True)]
+
+    def __init__(self, app, item):
+        if not item.get("file"):
+            item["file"] = "note-%d" % int(time.time() * 1000)
+        self.raised = False
+        self.drag = None       # ("move" | "size", grab x, grab y) while dragged outside the editor
+        self.save_timer = None
+        self.mtime = None
+        self.view = None
+        super().__init__(app, item)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.ON_DEMAND)
+        # the paper underneath, the text on top
+        Gtk.Window.remove(self, self.area)   # (Widget.remove takes the widget away)
+        over = Gtk.Overlay()
+        over.add(self.area)
+        self.view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, halign=Gtk.Align.START,
+                                 valign=Gtk.Align.START, left_margin=0, right_margin=0)
+        self.view.get_style_context().add_class("ds-note")
+        self.css = Gtk.CssProvider()
+        self.view.get_style_context().add_provider(self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.restyle()
+        self.place_view()
+        over.add_overlay(self.view)
+        self.add(over)
+        self.load_text()
+        self.view.get_buffer().connect("changed", self.on_changed)
+        self.view.connect("key-press-event", self.on_key)
+        self.connect("focus-out-event", lambda *_: self.flush())
+        self.add_events(Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect("leave-notify-event", self.on_leave)
+        self.show_all()
+        self.set_editing(app.editing)
+
+    # -- the file ---------------------------------------------------------------------
+    def path(self):
+        return os.path.join(NOTES, os.path.basename(str(self.item["file"])) + ".txt")
+
+    def load_text(self):
+        try:
+            txt = open(self.path()).read()
+            self.mtime = os.stat(self.path()).st_mtime
+        except OSError:
+            txt = ""
+        buf = self.view.get_buffer()
+        self.loading = True
+        buf.set_text(txt.rstrip("\n"))
+        self.loading = False
+
+    def on_changed(self, _buf):
+        if getattr(self, "loading", False):
+            return
+        if self.save_timer:
+            GLib.source_remove(self.save_timer)
+        self.save_timer = GLib.timeout_add(400, self.flush)
+
+    def flush(self):
+        if self.save_timer:
+            GLib.source_remove(self.save_timer)
+            self.save_timer = None
+        if self.view is None:
+            return False
+        buf = self.view.get_buffer()
+        txt = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        try:
+            os.makedirs(NOTES, exist_ok=True)
+            with open(self.path() + ".tmp", "w") as f:
+                f.write(txt + "\n" if txt else "")
+            os.replace(self.path() + ".tmp", self.path())
+            self.mtime = os.stat(self.path()).st_mtime
+        except OSError:
+            pass
+        return False
+
+    def tick(self):
+        # edited somewhere else (it's a plain file): show that, unless it's being typed in
+        try:
+            m = os.stat(self.path()).st_mtime
+        except OSError:
+            m = None
+        if m != self.mtime and self.save_timer is None and not self.view.has_focus():
+            self.load_text()
+        return True
+
+    # -- looks ------------------------------------------------------------------------
+    def scale(self):
+        return 1.0
+
+    def pad(self):
+        return 0
+
+    def dims(self):
+        try:
+            return max(140, int(self.item.get("w", 260))), max(110, int(self.item.get("h", 230)))
+        except (TypeError, ValueError):
+            return 260, 230
+
+    def resize_to(self, nw, nh, w0, h0, sc0):
+        self.item["w"], self.item["h"] = int(max(140, nw)), int(max(110, nh))
+        self.place_view()
+
+    def font_size(self):
+        try:
+            return int(self.item.get("font", 13))
+        except (TypeError, ValueError):
+            return 13
+
+    def restyle(self):
+        fg = "#%02x%02x%02x" % tuple(round(v * 255) for v in self.app.fg)
+        self.css.load_from_data((
+            "textview, textview text { background: transparent; color: %s; caret-color: %s;"
+            " font-family: '%s'; font-size: %dpt; }"
+            "textview text selection { background: %s; color: %s; }"
+            % (fg, fg, FONT, self.font_size(), fg,
+               "#%02x%02x%02x" % tuple(round(v * 255) for v in self.app.bg))).encode())
+
+    def text_box(self):
+        w, h = self.dims()
+        return 12, STRIPE + 10, w - SHADOW - 24, h - SHADOW - STRIPE - 10 - FOLD
+
+    def place_view(self):
+        if self.view is None:
+            return
+        x, y, w, h = self.text_box()
+        self.view.set_margin_start(x)
+        self.view.set_margin_top(y)
+        self.view.set_size_request(w, h)
+
+    def line_height(self):
+        ctx = self.view.get_pango_context()
+        fd = Pango.FontDescription.from_string("%s %d" % (FONT, self.font_size()))
+        m = ctx.get_metrics(fd, None)
+        return (m.get_ascent() + m.get_descent()) / Pango.SCALE
+
+    def render(self):
+        want = self.dims()
+        if want != self.size:
+            self.size = want
+            self.area.set_size_request(*want)
+            self.resize(1, 1)
+        if self.view is not None:
+            self.restyle()
+            self.place_view()
+        if not self.get_visible():
+            self.show_all()
+        self.area.queue_draw()
+
+    def draw(self, _w, cr):
+        bg, fg = self.app.bg, self.app.fg
+        aw, ah = self.area.get_allocated_width(), self.area.get_allocated_height()
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        if self.press and self.press[0] == "move" and self.app.veil_win and self.app.veil_win.ghost:
+            return True
+        w, h = aw - SHADOW, ah - SHADOW
+        paper = [(0, 0), (w, 0), (w, h - FOLD), (w - FOLD, h), (0, h)]
+
+        def outline(dx=0, dy=0):
+            cr.move_to(paper[0][0] + dx, paper[0][1] + dy)
+            for x, y in paper[1:]:
+                cr.line_to(x + dx, y + dy)
+            cr.close_path()
+        # the shadow: a coarse dither down and to the right
+        cr.save()
+        outline(SHADOW, SHADOW)
+        cr.clip()
+        cr.set_source_rgb(*fg)
+        for y in range(0, ah, 2):
+            for x in range((y // 2) % 2 * 2, aw, 4):
+                cr.rectangle(x, y, 2, 2)
+        cr.fill()
+        cr.restore()
+        # the paper
+        outline()
+        cr.set_source_rgb(*bg)
+        cr.fill_preserve()
+        cr.set_source_rgb(*fg)
+        cr.set_line_width(2)
+        cr.stroke()
+        # the strip: classic stripes, stopping short of the close box
+        bx, by = self.close_box()
+        cr.set_line_width(1)
+        for y in range(5, STRIPE - 3, 3):
+            cr.move_to(4, y + 0.5)
+            cr.line_to(bx - 4, y + 0.5)
+            cr.move_to(bx + BOX + 4, y + 0.5)
+            cr.line_to(w - 4, y + 0.5)
+        cr.stroke()
+        cr.rectangle(0, STRIPE, w, 2)
+        cr.fill()
+        # the close box: an x in a square, filled while the pointer is on it
+        hot = getattr(self, "hot", False)
+        cr.rectangle(bx + 1, by + 1, BOX - 2, BOX - 2)
+        cr.set_source_rgb(*(fg if hot else bg))
+        cr.fill_preserve()
+        cr.set_source_rgb(*fg)
+        cr.set_line_width(2)
+        cr.stroke()
+        cr.set_source_rgb(*(bg if hot else fg))
+        m = 4
+        cr.move_to(bx + m, by + m)
+        cr.line_to(bx + BOX - m, by + BOX - m)
+        cr.move_to(bx + BOX - m, by + m)
+        cr.line_to(bx + m, by + BOX - m)
+        cr.stroke()
+        cr.set_source_rgb(*fg)
+        # the folded corner: a dithered flap
+        cr.move_to(w - FOLD, h)
+        cr.line_to(w - FOLD, h - FOLD)
+        cr.line_to(w, h - FOLD)
+        cr.close_path()
+        cr.save()
+        cr.clip_preserve()
+        cr.set_source_rgb(*bg)
+        cr.fill_preserve()
+        cr.set_source_rgb(*fg)
+        for y in range(int(h - FOLD) + 1, int(h), 4):   # a light dither: the paper's back
+            for x in range(int(w - FOLD) + 1 + (y // 4) % 2 * 2, int(w), 4):
+                cr.rectangle(x, y, 2, 2)
+        cr.fill()
+        cr.restore()
+        cr.set_line_width(2)
+        cr.move_to(w - FOLD, h)
+        cr.line_to(w - FOLD, h - FOLD)
+        cr.line_to(w, h - FOLD)
+        cr.stroke()
+        # ruled lines, dotted, under each line of text
+        if self.item.get("rules", True) and self.view is not None:
+            x, y, tw, th = self.text_box()
+            lh = self.line_height()
+            k = 1
+            while y + k * lh < y + th:
+                ly = int(y + k * lh)
+                for dx in range(0, int(tw), 4):
+                    cr.rectangle(x + dx, ly, 2, 1)
+                k += 1
+            cr.fill()
+        if self.app.editing:
+            self.draw_handles(cr, aw, ah, bg, fg)
+        return True
+
+    def close_box(self):
+        """Top left of the close box."""
+        w = self.dims()[0] - SHADOW
+        return w - BOX - 6, (STRIPE - BOX) // 2 + 1
+
+    def in_box(self, x, y):
+        bx, by = self.close_box()
+        return bx - 2 <= x <= bx + BOX + 2 and by - 2 <= y <= by + BOX + 2
+
+    # -- the pointer ------------------------------------------------------------------
+    def set_editing(self, on):
+        if self.view is None:   # still being made
+            return
+        layer = GtkLayerShell.Layer.TOP if (on or self.raised) else GtkLayerShell.Layer.BOTTOM
+        GtkLayerShell.set_layer(self, layer)
+        win = self.get_window()
+        if win is not None:   # always takes the pointer, unlike the others
+            win.input_shape_combine_region(cairo.Region(cairo.RectangleInt(0, 0, 10000, 10000)), 0, 0)
+            win.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "grab") if on else None)
+        self.view.set_sensitive(not on)
+        self.area.queue_draw()
+
+    def on_press(self, w, ev):
+        if self.app.editing:
+            return super().on_press(w, ev)
+        aw, ah = self.size
+        if ev.button != 1:
+            return False
+        if self.in_box(ev.x, ev.y):
+            self.close()
+            return True
+        if ev.y <= STRIPE:
+            self.drag = ("move", ev.x, ev.y)
+        elif ev.x >= aw - SHADOW - FOLD and ev.y >= ah - SHADOW - FOLD:
+            self.drag = ("size", aw - ev.x, ah - ev.y)
+        else:
+            return False
+        self.app.usable()   # where the desktop's 0, 0 is
+        GLib.timeout_add(16, self.follow)
+        return True
+
+    def follow(self):
+        """While dragged outside the editor: the surface moves, so the pointer's own
+        events would lag; the pointer's place comes from Hyprland instead."""
+        if not self.drag:
+            return False
+        c = hypr_cursor()
+        if c is None:
+            return True
+        ox, oy = getattr(self.app, "origin", (0, 0))
+        mx, my = getattr(self.app, "mon_xy", (0, 0))
+        px, py = c[0] - mx - ox, c[1] - my - oy
+        area = self.app.usable()
+        if self.drag[0] == "move":
+            w, h = self.size
+            x = min(max(0, px - self.drag[1]), area[0] - w)
+            y = min(max(0, py - self.drag[2]), area[1] - h)
+            if (int(x), int(y)) != (self.item.get("x"), self.item.get("y")):
+                self.item["x"], self.item["y"] = int(x), int(y)
+                self.place()
+        else:
+            nw = px + self.drag[1] - self.item.get("x", 0)
+            nh = py + self.drag[2] - self.item.get("y", 0)
+            self.resize_to(nw, nh, 0, 0, 1)
+            self.render()
+        return True
+
+    def on_motion(self, w, ev):
+        if self.app.editing:
+            return super().on_motion(w, ev)
+        hot = self.in_box(ev.x, ev.y)
+        if hot != getattr(self, "hot", False):
+            self.hot = hot
+            self.area.queue_draw()
+        return False
+
+    def on_leave(self, *_):
+        if getattr(self, "hot", False):
+            self.hot = False
+            self.area.queue_draw()
+        return False
+
+    def close(self):
+        """Take the note away; its text goes to the trash (so a slip can be undone)."""
+        self.flush()
+        buf = self.view.get_buffer()
+        if buf.get_char_count() and os.path.exists(self.path()):
+            for cmd in (["trash-put", self.path()], ["gio", "trash", self.path()]):
+                try:
+                    if subprocess.run(cmd, capture_output=True).returncode == 0:
+                        break
+                except OSError:
+                    pass
+        else:
+            try:
+                os.remove(self.path())
+            except OSError:
+                pass
+        self.save_timer = None
+        self.view = None   # nothing more to save
+        self.app.remove(self)
+
+    def on_release(self, w, ev):
+        if self.app.editing:
+            return super().on_release(w, ev)
+        if self.drag and ev.button == 1:
+            self.drag = None
+            self.app.save()
+            return True
+        return False
+
+    # -- in front, to jot something down ------------------------------------------------
+    def bring_up(self, on):
+        self.raised = on
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE if on
+                                        else GtkLayerShell.KeyboardMode.ON_DEMAND)
+        self.set_editing(self.app.editing)
+        if on:
+            self.present()
+            self.view.grab_focus()
+            buf = self.view.get_buffer()
+            buf.place_cursor(buf.get_end_iter())
+        else:
+            self.flush()
+
+    def on_key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            if self.raised:
+                self.bring_up(False)
+            else:
+                self.flush()
+                self.set_focus(None)
+            return True
+        return False
+
+    def remove(self):
+        self.flush()
+        super().remove()
+
+
+KINDS = {"clock": Clock, "analog": Analog, "calendar": Calendar, "note": Note, "weather": Weather, "system": System, "media": Media,
          "visualizer": Visualizer, "terminal": Terminal}
 
 
@@ -1283,6 +1705,8 @@ class App:
             self.theme_key = key
             self.load_theme()
             for w in self.widgets:
+                if isinstance(w, Note):
+                    w.restyle()
                 w.area.queue_draw()
             if self.toolbar:
                 self.toolbar.style_css()
@@ -1319,6 +1743,7 @@ class App:
             l, t, r, b = (m.get("reserved") or [0, 0, 0, 0])[:4]
             area = (w - l - r, h - t - b)
             self.origin = (l, t)   # where widgets' 0, 0 is on the screen (the veil's)
+            self.mon_xy = (m.get("x", 0), m.get("y", 0))
         except (subprocess.SubprocessError, ValueError, KeyError, IndexError, StopIteration):
             area = (1920, 1080)
         self._usable = (time.time(), area)
@@ -1342,6 +1767,24 @@ class App:
         for w in self.widgets:
             w.set_editing(on)
             w.render()
+        return False
+
+    def quick_note(self):
+        """Super+Shift+N: the note in front (a new one if there's none), or back again."""
+        notes = [w for w in self.widgets if isinstance(w, Note)]
+        if not notes:
+            mon = Gdk.Display.get_default().get_monitor(0).get_geometry()
+            item = {"kind": "note", "x": mon.width // 2 - 130, "y": mon.height // 2 - 150}
+            notes = [Note(self, item)]
+            self.widgets.append(notes[0])
+            self.save()
+        up = [w for w in notes if w.raised]
+        if up:
+            for w in up:
+                w.bring_up(False)
+        else:   # the one last typed in, else the first
+            last = max(notes, key=lambda w: w.mtime or 0)
+            GLib.timeout_add(150, lambda: last.bring_up(True) and False)
         return False
 
     def add(self, kind):
@@ -1396,8 +1839,11 @@ class App:
 
 def main():
     app = App(edit="--edit" in sys.argv)
+    if "--note" in sys.argv:
+        GLib.timeout_add(400, app.quick_note)
     signal.signal(signal.SIGUSR1, lambda *_: GLib.idle_add(app.reload))
     signal.signal(signal.SIGUSR2, lambda *_: GLib.idle_add(app.set_editing, not app.editing))
+    signal.signal(signal.SIGRTMIN + 3, lambda *_: GLib.idle_add(app.quick_note))
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: GLib.idle_add(Gtk.main_quit))
     Gtk.main()
