@@ -48,8 +48,8 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   pick a network (with the password, if it needs one) or a paired device.
   Right-click opens that page in settings.
 - The lock screen shows the battery and the weather under the password field.
-- Desktop widgets: a clock (digital or analog), weather, system, now playing, a
-  visualizer and any terminal program (fastfetch, lavat, cmatrix), as many of each
+- Desktop widgets: a clock (digital or analog), a calendar, weather, system, now
+  playing, a visualizer and any terminal program (fastfetch, lavat, cmatrix), as many of each
   as you like. `/widgets` (or settings > widgets) opens the editor to add,
   move, resize and set up each one. Outside the editor they stay put and clicks go
   through them. A visualizer can run the full width of the screen, bars up or down.

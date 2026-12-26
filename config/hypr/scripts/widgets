@@ -71,7 +71,7 @@ PAD = 22
 CLOSE = 22      # px: the boxes in a widget's corners in the editor
 SNAP = 16       # px from a screen edge that a widget snaps to it
 STYLES = ["framed", "dithered", "bare"]
-KIND_NAMES = [("clock", "clock"), ("analog", "analog clock"), ("weather", "weather"),
+KIND_NAMES = [("clock", "clock"), ("analog", "analog clock"), ("calendar", "calendar"), ("weather", "weather"),
               ("system", "system"), ("media", "now playing"), ("visualizer", "visualizer"),
               ("terminal", "terminal")]
 
@@ -453,6 +453,84 @@ class Clock(Widget):
 
     def tick(self):
         key = time.strftime("%H:%M %d")
+        if key != getattr(self, "shown", None):
+            self.shown = key
+            self.render()
+        return True
+
+
+class Calendar(Widget):
+    """This month: the days in a grid under the month's name, today filled in."""
+    every = 60000
+    options = [("start", "week starts", [(0, "monday"), (6, "sunday")], 0),
+               ("weeks", "week numbers", [(False, "hide"), (True, "show")], False)]
+    CW, CH = 30, 24   # a day's cell
+
+    def centred(self, cr, s, x, y, w, size, alpha=1.0, bold=False):
+        layout = PangoCairo.create_layout(cr)
+        layout.set_font_description(Pango.FontDescription.from_string(
+            "%s %s %d" % (FONT, "Bold" if bold else "", size)))
+        layout.set_text(s, -1)
+        tw, th = layout.get_pixel_size()
+        cr.set_source_rgba(1, 1, 1, 1.0 if SOLID[0] else alpha)
+        cr.move_to(x + (w - tw) / 2, y)
+        PangoCairo.show_layout(cr, layout)
+        return th
+
+    def content(self, cr):
+        import calendar
+        today = dt.date.today()
+        try:
+            start = int(self.item.get("start", 0)) % 7
+        except (TypeError, ValueError):
+            start = 0
+        weeks = bool(self.item.get("weeks", False))
+        cal = calendar.Calendar(firstweekday=start)
+        rows = cal.monthdatescalendar(today.year, today.month)
+        left = self.CW if weeks else 0
+        w = left + 7 * self.CW
+        # the month's name over the grid, the year at the right
+        _, th = text(cr, today.strftime("%B").lower(), 2, 0, 16, bold=True)
+        layout_y = str(today.year)
+        probe = PangoCairo.create_layout(cr)
+        probe.set_font_description(Pango.FontDescription.from_string("%s 14" % FONT))
+        probe.set_text(layout_y, -1)
+        yw, yh = probe.get_pixel_size()
+        text(cr, layout_y, w - yw - 2, th - yh, 14, 0.7)
+        y = th + 10
+        names = ["mo", "tu", "we", "th", "fr", "sa", "su"]
+        for i in range(7):
+            self.centred(cr, names[(start + i) % 7], left + i * self.CW, y, self.CW, 12, 0.6)
+        if weeks:
+            self.centred(cr, "wk", 0, y, self.CW, 12, 0.4)
+        y += 22
+        cr.set_source_rgba(1, 1, 1, 1)
+        cr.rectangle(0, y - 4, w, 2)
+        cr.fill()
+        y += 4
+        for row in rows:
+            if weeks:
+                monday = next(d for d in row if d.weekday() == 0)   # weeks are numbered from monday
+                self.centred(cr, str(monday.isocalendar()[1]), 0, y + 3, self.CW, 12, 0.4)
+            for i, d in enumerate(row):
+                if d.month != today.month:
+                    continue
+                x = left + i * self.CW
+                if d == today:   # filled in, the number cut out of it
+                    cr.set_source_rgba(1, 1, 1, 1)
+                    cr.rectangle(x + 1, y, self.CW - 2, self.CH - 2)
+                    cr.fill()
+                    cr.set_operator(cairo.OPERATOR_CLEAR)
+                    self.centred(cr, str(d.day), x, y + 3, self.CW, 13, bold=True)
+                    cr.set_operator(cairo.OPERATOR_OVER)
+                else:
+                    weekend = d.weekday() >= 5
+                    self.centred(cr, str(d.day), x, y + 3, self.CW, 13, 0.6 if weekend else 1.0)
+            y += self.CH
+        return w, y
+
+    def tick(self):
+        key = dt.date.today().isoformat()
         if key != getattr(self, "shown", None):
             self.shown = key
             self.render()
@@ -952,7 +1030,7 @@ class Terminal(Widget):
         super().remove()
 
 
-KINDS = {"clock": Clock, "analog": Analog, "weather": Weather, "system": System, "media": Media,
+KINDS = {"clock": Clock, "analog": Analog, "calendar": Calendar, "weather": Weather, "system": System, "media": Media,
          "visualizer": Visualizer, "terminal": Terminal}
 
 
