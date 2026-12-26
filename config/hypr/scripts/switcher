@@ -71,6 +71,9 @@ def windows():
     """Mapped windows on normal workspaces, most recently focused first."""
     out = [c for c in ov.hypr("clients") or []
            if c.get("mapped") and not c.get("hidden") and c.get("workspace", {}).get("id", -1) > 0]
+    only = os.environ.get("DS_SWITCHER_WORKSPACE")   # testing (and recording): one workspace's windows
+    if only:
+        out = [c for c in out if str(c.get("workspace", {}).get("id")) == only]
     out.sort(key=lambda c: c.get("focusHistoryID", 99))
     return out
 

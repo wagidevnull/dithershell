@@ -9,6 +9,13 @@ retro inspired hyprland config
 
 ![dithershell, sand theme](docs/workspace.png)
 
+<p>
+  <img src="docs/dither-fades.gif" alt="windows dithering in and out" width="49%">
+  <img src="docs/switcher-peek.gif" alt="Alt+Tab with a dithered peek at each window" width="49%">
+</p>
+
+![the wallpaper picker, recolouring to the theme](docs/wallpaper-picker.gif)
+
 ## Install
 
 Arch or an Arch-based distro, with a Hyprland new enough for Lua config.
