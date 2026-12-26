@@ -13,6 +13,7 @@ changes goes through the same commands as the rest of dithershell
 command line and this window always agree.
 """
 import atexit
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -75,7 +76,10 @@ def wallpaper_dir():
 
 
 WALLDIR = wallpaper_dir()
-THUMBS = os.path.join(os.environ.get("XDG_CACHE_HOME", HOME + "/.cache"), "dithershell/thumbs")
+# the wallpaper picker's (scripts/wallpapers) thumbnails, shared: whichever opens first
+# makes them, and both show the same recoloured ones
+THUMBS = os.path.join(os.environ.get("XDG_CACHE_HOME", HOME + "/.cache"), "dithershell/wallpapers/thumbs")
+PICK_W, PICK_H = 480, 270
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
 THUMB_W, THUMB_H = 200, 120
 MATCH = "match desktop"
@@ -341,33 +345,51 @@ def hex_rgb(c):
     return tuple(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
 
 
-def thumb_path(path):
-    st = os.stat(path)
-    key = hashlib.sha1(("%s:%d:%d" % (path, st.st_mtime_ns, st.st_size)).encode()).hexdigest()
-    return os.path.join(THUMBS, key + ".png")
-
-
 def natural(name):
     return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", name)]
 
 
-def load_thumb(path):
-    """Path of a cached thumbnail PNG for path, made if needed (called off the UI thread)."""
+def key_of(path):
+    """The picker's cache key for an image: its path and when it last changed."""
     try:
-        cached = thumb_path(path)
-        if os.path.exists(cached):
-            return cached
-        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, THUMB_W * 2, THUMB_H * 2, True)
-        # fill the tile: scale to cover, then crop the middle
-        s = max(THUMB_W / pb.get_width(), THUMB_H / pb.get_height())
-        w, h = max(THUMB_W, round(pb.get_width() * s)), max(THUMB_H, round(pb.get_height() * s))
-        pb = pb.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
-        pb = pb.new_subpixbuf((w - THUMB_W) // 2, (h - THUMB_H) // 2, THUMB_W, THUMB_H)
-        os.makedirs(THUMBS, exist_ok=True)
-        pb.savev(cached, "png", [], [])
-        return cached
-    except (GLib.Error, OSError):
+        m = os.stat(path).st_mtime_ns
+    except OSError:
+        m = 0
+    return hashlib.sha1(("%s\0%d" % (path, m)).encode()).hexdigest()[:16]
+
+
+def make_once(out, cmd):
+    if os.path.exists(out):
+        return out
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = out + ".%d.tmp.png" % threading.get_ident()
+    try:
+        r = subprocess.run([*cmd, tmp], capture_output=True)
+    except OSError:
         return None
+    if r.returncode or not os.path.exists(tmp):
+        return None
+    os.replace(tmp, out)
+    return out
+
+
+def load_thumb(path, recipe=None):
+    """Path of the picker's thumbnail for path, made if needed (called off the UI
+    thread); recipe [mode, colours, tail]: the recoloured one."""
+    key = key_of(path)
+    plain = make_once(os.path.join(THUMBS, key + ".png"),
+                      ["magick", path + "[0]", "-auto-orient", "-resize", "%dx%d^" % (PICK_W, PICK_H),
+                       "-gravity", "center", "-extent", "%dx%d" % (PICK_W, PICK_H), "-strip"])
+    if not (plain and recipe and shutil.which("palettize")):
+        return plain
+    return make_once(os.path.join(THUMBS, "%s-%s.png" % (key, recipe[2])),
+                     ["palettize", plain, "-c", recipe[1], "-m", recipe[0], "-s", "1", "-o"]) or plain
+
+
+def wallpaper_recipe():
+    """[mode, colours, tail] when the desktop's wallpapers are recoloured, else None."""
+    r = run("dithershell-wallpaper", "recipe").splitlines()
+    return r[:3] if len(r) >= 3 else None
 
 
 def volume_percent(d):
@@ -1976,16 +1998,21 @@ class Settings(Gtk.ApplicationWindow):
                 child.add_css_class("ds-current")
             flow.append(child)
             tiles.append((pic, path))
-        self.load_thumbs(tiles)
+        flow.ds_tiles = tiles
+        self.load_thumbs(tiles, None if match else wallpaper_recipe())
         return flow
 
-    def load_thumbs(self, tiles):
-        def work():
-            for pic, path in tiles:
-                thumb = load_thumb(path)
-                if thumb:
-                    GLib.idle_add(lambda p=pic, t=thumb: p.set_paintable(Gdk.Texture.new_from_filename(t)))
-        threading.Thread(target=work, daemon=True).start()
+    def load_thumbs(self, tiles, recipe=None):
+        """Thumbnails in the background, a few at a time, top first (the lock screen's
+        as they are, the desktop's recoloured when recolouring is on, like the picker)."""
+        def one(pic, path):
+            thumb = load_thumb(path, recipe)
+            if thumb:
+                GLib.idle_add(lambda: pic.set_paintable(Gdk.Texture.new_from_filename(thumb)))
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+        for pic, path in tiles:
+            pool.submit(one, pic, path)
+        pool.shutdown(wait=False)
 
     def on_wallpaper(self, flow, child):
         link = flow.ds_link
@@ -2080,6 +2107,8 @@ class Settings(Gtk.ApplicationWindow):
     def wallpaper_done(self, ok):
         self.pal_note.set_text("" if ok is True else "recolouring failed")
         # the lock screen's "match desktop" tile shows what the desktop shows
+        # the desktop's tiles follow recolouring being switched or changed
+        self.work(wallpaper_recipe, lambda r: self.load_thumbs(self.desk_flow.ds_tiles, r))
         first = self.lock_flow.get_first_child()
         if first is not None and first.ds_value == MATCH:
             self.load_thumbs([(first.ds_pic, os.path.realpath(DESKTOP_LINK))])
