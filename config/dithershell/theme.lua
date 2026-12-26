@@ -325,6 +325,8 @@ function M.apply()
             "  --newtab-text-primary-color: " .. colors.fg .. " !important;",
             "  --window-border-radius: 0px !important;",
             "}",
+            "/* The tabs box's title sits 16px above it: room for it below the window's top edge. */",
+            "#TabsToolbar { margin-top: 14px !important; }",
             "/* Firefox rounds its CSD window corners with the GTK titlebar radius; keep them square. */",
             ":root[customtitlebar] body, :root[customtitlebar] dialog::backdrop {",
             "  border-radius: 0 !important;",
