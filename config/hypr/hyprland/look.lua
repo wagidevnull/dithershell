@@ -252,7 +252,7 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "align": 0.5,
         "signal": 9,
         "interval": 5,
-        "on-click": "pkill -u $(id -u) -x rofi || ]] .. home .. [[/.config/hypr/scripts/notifications open"
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/bar-popup notifications"
     },
     "custom/netspeed": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/netspeed",

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""The small menus for the bar's wifi and bluetooth boxes, by the box you clicked.
+"""The small menus for the bar's wifi, bluetooth and notification boxes, by the box
+you clicked.
 
-    bar-popup wifi        on/off, the networks in range: click one to connect
-    bar-popup bluetooth   on/off, your paired devices: click one to connect or disconnect;
-                          scan finds ones nearby, click one to pair it
+    bar-popup wifi           on/off, the networks in range: click one to connect
+    bar-popup bluetooth      on/off, your paired devices: click one to connect or disconnect;
+                             scan finds ones nearby, click one to pair it
+    bar-popup notifications  the notifications you've had, newest first: click one to go
+                             to its app, x to take it off; quiet = do not disturb
 
 "more" opens the settings page. Esc, a second click on the box, or moving the
 pointer away for a moment closes it.
@@ -22,9 +25,10 @@ import time
 HOME = os.path.expanduser("~")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-MODE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("wifi", "bluetooth") else None
+MODE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("wifi", "bluetooth", "notifications") else None
 DRY = bool(os.environ.get("DS_BAR_POPUP_DRYRUN"))
-WIDTH = 360
+WIDTH = 400 if MODE == "notifications" else 360
+NOTES = HOME + "/.config/hypr/scripts/notifications"
 GAP = 8
 LEAVE = 900     # ms the pointer may be away before it closes
 FIRST = 8000    # ms to reach it after it opens
@@ -214,6 +218,26 @@ def bt_state():
     return dict(adapter=True, on=any(a.get("Powered") for a in adapters), devs=devs, nearby=nearby[:8])
 
 
+def notes_state():
+    try:
+        items = json.loads(run(NOTES, "json") or "[]")
+    except ValueError:
+        items = []
+    quiet = "do-not-disturb" in run("makoctl", "mode").split()
+    return dict(on=quiet, items=items)
+
+
+def ago(t):
+    if not t:
+        return ""
+    s = time.time() - t
+    if s < 60:
+        return "now"
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "m")):
+        if s >= size:
+            return "%d%s ago" % (s // size, unit)
+
+
 def bt_pair(mac):
     """Pair, trust and connect (devices that ask for a code aren't handled here)."""
     if DRY:
@@ -250,7 +274,7 @@ class Popup(Gtk.Window):
             * { font-family: '%(font)s'; font-size: 15px; color: %(fg)s; border-radius: 0;
                 box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }
             window { background: %(bg)s; border: 2px solid %(fg)s; }
-            .frame { border: 2px solid %(fg)s; margin: 4px; padding: 10px 12px 12px; }
+            .ds-frame { border: 2px solid %(fg)s; margin: 4px; padding: 10px 12px 12px; }
             .title { font-weight: bold; font-size: 17px; }
             .note { opacity: 0.7; font-size: 13px; }
             button { background: %(bg)s; border: 2px solid %(fg)s; padding: 3px 10px; min-height: 0; }
@@ -264,16 +288,23 @@ class Popup(Gtk.Window):
                     min-height: 26px; caret-color: %(fg)s; }
             entry selection { background: %(fg)s; color: %(bg)s; }
             separator { background: %(fg)s; min-height: 2px; margin: 6px 0; }
+            .summary { font-weight: bold; }
+            .body { font-size: 14px; }
+            button.x { border-color: transparent; padding: 0 6px; }
+            button.x:hover { border-color: %(fg)s; }
+            scrolledwindow, viewport { border: none; background: none; }
+            scrollbar { background: transparent; border: none; }
+            scrollbar slider { background: %(fg)s; min-width: 4px; border: none; }
             *:focus-visible { outline: 2px dashed %(fg)s; outline-offset: -5px; }
         """ % dict(bg=bg, fg=fg, font=FONT)).encode())
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        frame.get_style_context().add_class("frame")
+        frame.get_style_context().add_class("ds-frame")
         self.add(frame)
         head = Gtk.Box(spacing=8)
-        title = Gtk.Label(label="wi-fi" if MODE == "wifi" else "bluetooth", xalign=0)
+        title = Gtk.Label(label={"wifi": "wi-fi", "bluetooth": "bluetooth"}.get(MODE, MODE), xalign=0)
         title.get_style_context().add_class("title")
         head.pack_start(title, True, True, 0)
         self.power = Gtk.Button(label="…")
@@ -282,7 +313,13 @@ class Popup(Gtk.Window):
         frame.pack_start(head, False, False, 0)
         frame.pack_start(Gtk.Separator(), False, False, 0)
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        frame.pack_start(self.list, False, False, 0)
+        if MODE == "notifications":   # can be 50 long: scrolls past about 8
+            self.scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, max_content_height=520,
+                                               shadow_type=Gtk.ShadowType.NONE)
+            self.scroller.add(self.list)
+            frame.pack_start(self.scroller, False, False, 0)
+        else:
+            frame.pack_start(self.list, False, False, 0)
         self.note = Gtk.Label(xalign=0, wrap=True, max_width_chars=36)
         self.note.get_style_context().add_class("note")
         frame.pack_start(self.note, False, False, 0)
@@ -292,17 +329,23 @@ class Popup(Gtk.Window):
             self.rescan_btn = Gtk.Button(label="rescan")
             self.rescan_btn.connect("clicked", lambda *_: self.refresh(rescan=True))
             foot.pack_start(self.rescan_btn, False, False, 0)
+        elif MODE == "notifications":
+            self.clear_btn = Gtk.Button(label="clear all")
+            self.clear_btn.connect("clicked", lambda *_: self.do("clearing", NOTES, "clear"))
+            foot.pack_start(self.clear_btn, False, False, 0)
         else:
             self.scan_btn = Gtk.Button(label="scan")
             self.scan_btn.connect("clicked", self.on_scan)
             foot.pack_start(self.scan_btn, False, False, 0)
         self.scan = None   # bluetoothctl scanning, while it runs
-        more = Gtk.Button(label="more")
-        more.connect("clicked", self.on_more)
-        foot.pack_end(more, False, False, 0)
+        if MODE != "notifications":   # no settings page for these
+            more = Gtk.Button(label="more")
+            more.connect("clicked", self.on_more)
+            foot.pack_end(more, False, False, 0)
         frame.pack_start(foot, False, False, 0)
 
         self.state = None
+        self.marked = False      # notifications marked as seen
         self.busy = False
         self.asking = None       # ssid waiting on a password
         self.entered = False
@@ -446,7 +489,7 @@ class Popup(Gtk.Window):
                 self.rescan_btn.set_sensitive(False)
 
         def job():
-            st = wifi_state(rescan) if MODE == "wifi" else bt_state()
+            st = wifi_state(rescan) if MODE == "wifi" else notes_state() if MODE == "notifications" else bt_state()
             GLib.idle_add(self.got, st, rescan, then_rescan)
         threading.Thread(target=job, daemon=True).start()
 
@@ -499,7 +542,22 @@ class Popup(Gtk.Window):
             self.list.remove(child)
         note = getattr(self, "failed", None) or ""
         self.failed = None
-        if MODE == "wifi":
+        if MODE == "notifications":
+            self.power.set_label("quiet")
+            self.set_on(self.power, st["on"])
+            if st["on"]:
+                note = note or "do not disturb: new ones don't pop up"
+            if not st["items"]:
+                none = Gtk.Label(label="nothing yet", xalign=0)
+                none.get_style_context().add_class("note")
+                self.list.pack_start(none, False, False, 0)
+            for n in st["items"]:
+                self.note_row(n)
+            self.clear_btn.set_sensitive(bool(st["items"]))
+            if not self.marked and st["items"]:   # looked at: the bell goes
+                self.marked = True
+                threading.Thread(target=run, args=(NOTES, "seen"), daemon=True).start()
+        elif MODE == "wifi":
             self.power.set_label("on" if st["on"] else "off")
             self.set_on(self.power, st["on"])
             for name in st["wired"]:
@@ -562,6 +620,9 @@ class Popup(Gtk.Window):
         self.note.set_visible(bool(note))
         self.list.set_visible(bool(self.list.get_children()))
         self.list.show_all()
+        if MODE == "notifications":   # the scroller as tall as the list, up to 520
+            _, nat = self.list.get_preferred_height_for_width(WIDTH - 40)
+            self.scroller.set_min_content_height(min(nat, 520))
         self.resize(WIDTH, 1)
 
     def set_on(self, button, on):
@@ -585,6 +646,58 @@ class Popup(Gtk.Window):
         if tip:
             b.set_tooltip_text(tip)
         self.list.pack_start(b, False, False, 0)
+
+    def note_row(self, n):
+        line = Gtk.Box(spacing=4)
+        b = Gtk.Button()
+        b.get_style_context().add_class("row")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        top = Gtk.Box(spacing=8)
+        app = Gtk.Label(label=("● " if n["new"] else "") + (n["app"] or "notification"), xalign=0, ellipsize=3)
+        app.get_style_context().add_class("note")
+        top.pack_start(app, True, True, 0)
+        when = "on screen" if n["live"] else ago(n["time"])
+        if when:
+            t = Gtk.Label(label=when, xalign=1)
+            t.get_style_context().add_class("note")
+            top.pack_end(t, False, False, 0)
+        box.pack_start(top, False, False, 0)
+        if n["summary"]:
+            sm = Gtk.Label(label=" ".join(n["summary"].split()), xalign=0, ellipsize=3)
+            sm.get_style_context().add_class("summary")
+            box.pack_start(sm, False, False, 0)
+        body = " ".join(n["body"].split())
+        if body:
+            bl = Gtk.Label(label=body, xalign=0, wrap=True, lines=2, ellipsize=3, max_width_chars=40)
+            bl.set_line_wrap_mode(2)   # word, then char
+            bl.get_style_context().add_class("body")
+            box.pack_start(bl, False, False, 0)
+        b.add(box)
+        b.connect("clicked", lambda *_: self.go_to(n))
+        line.pack_start(b, True, True, 0)
+        x = Gtk.Button(label="×", valign=Gtk.Align.START)
+        x.get_style_context().add_class("x")
+        x.connect("clicked", lambda *_: self.do("", NOTES, "hide", str(n["id"])))
+        line.pack_start(x, False, False, 0)
+        self.list.pack_start(line, False, False, 0)
+
+    def go_to(self, n):
+        """To the notification's app: its own action if it's still on screen, else its window."""
+        if n["live"] and n["actions"]:
+            act("makoctl", "invoke", "-n", str(n["id"]))
+            self.quit()
+            return
+        names = {x.lower() for x in (n["desktop"], n["app"]) if x}
+        try:
+            clients = json.loads(run("hyprctl", "clients", "-j") or "[]")
+        except ValueError:
+            clients = []
+        hits = [c for c in clients if (c.get("class") or "").lower() in names
+                or (c.get("initialClass") or "").lower() in names]
+        if hits:
+            c = min(hits, key=lambda c: c.get("focusHistoryID", 99))   # the one used last
+            act("hyprctl", "dispatch", 'hl.dsp.focus({ window = "address:%s" })' % c["address"])
+        self.quit()
 
     def pair(self, d):
         if self.scanning():
@@ -623,7 +736,9 @@ class Popup(Gtk.Window):
     def on_power(self, *_):
         st = self.state or {}
         on = st.get("on")
-        if MODE == "wifi":
+        if MODE == "notifications":
+            self.do("", HOME + "/.config/hypr/scripts/dnd", "toggle")
+        elif MODE == "wifi":
             self.do("turning wi-fi %s" % ("off" if on else "on"), "nmcli", "radio", "wifi", "off" if on else "on",
                     after=None if on else lambda: time.sleep(2))
         else:

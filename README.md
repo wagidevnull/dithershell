@@ -35,8 +35,10 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   top edge: dashboard (now playing, app volumes, calendar, system stats, weather).
 - Super+Tab shows every workspace. Click a window to go to it, drag it onto
   another workspace to move it there, middle-click to close it.
-- The bell on the bar lists notifications you missed. The box shows how many
-  package updates are waiting; click it to update in a terminal.
+- The bar's bell (or Super+N) lists the notifications you've had, newest first, with a
+  count when there are new ones. Click one to go to its app, x to take it off the list,
+  "quiet" for do not disturb. The box shows how many package updates are waiting;
+  click it to update in a terminal.
 - Network speed can go on the bar (settings > bar). With more than one keyboard
   layout set up, the bar shows the current one; click it to switch.
 - Snow (settings > effects) falls over the desktop and piles up on your windows, in
@@ -72,6 +74,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 | Super+Tab | workspace overview |
 | Alt+Tab | window switcher (hold Alt, tap Tab, let go) |
 | Super+V / Super+Period | clipboard / emoji |
+| Super+N | notifications (the list of ones you've had) |
 | Print, Super+Shift+S | screenshot, region screenshot (click the notification to draw on it) |
 | Ctrl+Alt+Delete | session menu |
 | Super+Shift+E | log out (asks first) |
