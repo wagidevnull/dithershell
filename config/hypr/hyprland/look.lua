@@ -164,6 +164,21 @@ bar_ws = math.floor(bar_ws)
 local ws_names = {}
 for i = 1, bar_ws do ws_names[#ws_names + 1] = '"' .. i .. '": []' end
 local ws_persistent = table.concat(ws_names, ", ")
+-- names after the numbers (settings window > bar): ~/.config/dithershell/workspace-names,
+-- "web, code, chat" labels 1, 2 and 3; an empty one is skipped. Shown through format-icons.
+local ws_icons = {}
+do
+    local i = 0
+    for raw in ((read_first(home .. "/.config/dithershell/workspace-names") or "") .. ","):gmatch("([^,]*),") do
+        i = i + 1
+        local name = raw:gsub("^%s+", ""):gsub("%s+$", ""):gsub('[\\"]', "")
+        if name ~= "" and i <= 10 then
+            ws_icons[#ws_icons + 1] = '"' .. i .. '": "' .. (bar_side and "\\n" or " ") .. name .. '"'
+        end
+    end
+end
+ws_icons[#ws_icons + 1] = '"default": ""'
+local ws_format_icons = table.concat(ws_icons, ", ")
 
 -- start button left of the workspaces (opens the settings window): ~/.config/dithershell/bar-start
 -- = d (the d of the logo, default), distro (this distro's logo) or off. Drawn in the
@@ -213,7 +228,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
     "modules-right": ]] .. (bar_side and '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "custom/battery", "clock"]'
                                       or '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "memory", "custom/battery", ' .. kernel_mod .. '"clock"]') .. [[,
     "hyprland/workspaces": {
-        "format": "{name}",
+        "format": "{name}{icon}",
+        "format-icons": { ]] .. ws_format_icons .. [[ },
         "persistent-workspaces": { ]] .. ws_persistent .. [[ },
         "all-outputs": true,
         "on-scroll-up": "hyprctl dispatch workspace e-1",

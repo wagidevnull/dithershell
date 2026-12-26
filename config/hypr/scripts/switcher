@@ -7,11 +7,16 @@ windows, most recently used first, their app icons dithered like the overview's.
 
 Hold Alt and tap Tab to move along; let go of Alt to go to the picked window.
 Also: arrows move, Enter goes, Esc closes, a click goes to that window.
+Held open, it peeks at the picked window: a dithered picture of it above the icons
+(grim -T, so windows on other workspaces show too). Off while
+~/.config/dithershell/switcher-no-peek exists (settings > effects).
 """
 import fcntl
 import os
 import signal
+import subprocess
 import sys
+import threading
 
 LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-switcher.lock")
 STEP = -1 if sys.argv[1:] == ["prev"] else 1
@@ -40,7 +45,8 @@ import gi  # noqa: E402
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
-from gi.repository import Gdk, GLib, Gtk, GtkLayerShell  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell  # noqa: E402
+import cairo  # noqa: E402
 
 # the overview's helpers: theme colours, dithered icons, text, hyprctl
 _here = os.path.dirname(os.path.realpath(__file__))
@@ -53,6 +59,11 @@ TILE = 132         # px per window tile
 ICON = 64
 PAD = 22
 MAX_COLS = 6
+PEEK_H = 240       # the preview's height
+PEEK_W = 520       # the box is at least this wide with the preview
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
+PEEK = not os.path.exists(os.path.join(CONF, "switcher-no-peek")) and \
+    subprocess.run(["sh", "-c", "command -v grim && command -v magick"], capture_output=True).returncode == 0
 ALTS = (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Meta_L, Gdk.KEY_Meta_R)
 
 
@@ -82,13 +93,18 @@ class Switcher(Gtk.Window):
         self.cols = min(len(self.wins), MAX_COLS)
         self.rows = (len(self.wins) + self.cols - 1) // self.cols
         self.text = ov.Overview.text.__get__(self)   # the overview's text drawing
+        self.peeks = {}       # address -> cairo surface (None while it's being made)
+        self.peek_h = PEEK_H + 14 if PEEK else 0
+        self.bg_hex, self.fg_hex = bg, fg
+        inner = self.cols * TILE
+        self.box_w = max(inner, PEEK_W) if PEEK else inner
 
         GtkLayerShell.init_for_window(self)
         GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_namespace(self, "dithershell-switcher")
         GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
         self.set_app_paintable(True)
-        self.set_size_request(self.cols * TILE + 2 * PAD + 16, self.rows * TILE + 2 * PAD + 16 + 34)
+        self.set_size_request(self.box_w + 2 * PAD + 16, self.peek_h + self.rows * TILE + 2 * PAD + 16 + 34)
         area = Gtk.DrawingArea()
         area.connect("draw", self.draw)
         self.add(area)
@@ -102,6 +118,55 @@ class Switcher(Gtk.Window):
         # let go of Alt before the box came up (a quick Alt+Tab): go straight away
         if not os.environ.get("DS_SWITCHER_HOLD"):   # testing: stay open
             GLib.timeout_add(350, self.check_alt)
+        self.want_peek()
+
+    # -- peek ----------------------------------------------------------------------
+    def want_peek(self):
+        c = self.wins[self.pick]
+        if not PEEK or c["address"] in self.peeks or not c.get("stableId"):
+            return
+        self.peeks[c["address"]] = None
+        w, h = self.box_w, PEEK_H
+
+        def job():
+            try:
+                shot = subprocess.run(["grim", "-T", str(c["stableId"]), "-t", "ppm", "-"],
+                                      capture_output=True, timeout=3).stdout
+                if not shot:
+                    return
+                # half size, an ordered dither, then doubled: 2 px cells, like the rest
+                png = subprocess.run(["magick", "-", "-resize", "%dx%d" % (w // 2, h // 2), "-colorspace", "gray",
+                                      "-ordered-dither", "o4x4", "-scale", "200%",
+                                      "+level-colors", "%s,%s" % self.dark_light(), "png:-"],
+                                     input=shot, capture_output=True, timeout=5).stdout
+            except (OSError, subprocess.SubprocessError):
+                return
+            GLib.idle_add(self.got_peek, c["address"], png)
+        threading.Thread(target=job, daemon=True).start()
+
+    def dark_light(self):
+        def luma(hexc):
+            r, g, b = (int(hexc[i:i + 2], 16) for i in (1, 3, 5))
+            return 0.3 * r + 0.59 * g + 0.11 * b
+        return tuple(sorted((self.bg_hex, self.fg_hex), key=luma))
+
+    def got_peek(self, address, png):
+        if not png:
+            return False
+        loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+        try:
+            loader.write(png)
+            loader.close()
+        except GLib.Error:
+            return False
+        pb = loader.get_pixbuf()
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, pb.get_width(), pb.get_height())
+        cr = cairo.Context(surf)
+        Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+        cr.paint()
+        self.peeks[address] = surf
+        self.area.queue_draw()
+        return False
 
     # -- drawing -------------------------------------------------------------------
     def draw(self, _w, cr):
@@ -117,6 +182,20 @@ class Switcher(Gtk.Window):
         cr.rectangle(13, 13, w - 26, h - 26)
         cr.stroke()
         x0, y0 = 8 + PAD, 8 + PAD
+        if PEEK:
+            # the picked window, dithered, centred in its band
+            surf = self.peeks.get(self.wins[self.pick]["address"])
+            if surf is not None:
+                sw, sh = surf.get_width(), surf.get_height()
+                px, py = x0 + (self.box_w - sw) // 2, y0 + (PEEK_H - sh) // 2
+                cr.set_source_surface(surf, px, py)
+                cr.paint()
+                cr.set_source_rgb(*self.fg)
+                cr.set_line_width(2)
+                cr.rectangle(px - 1, py - 1, sw + 2, sh + 2)
+                cr.stroke()
+            y0 += self.peek_h
+            x0 += (self.box_w - self.cols * TILE) // 2
         for i, c in enumerate(self.wins):
             col, row = i % self.cols, i // self.cols
             x, y = x0 + col * TILE, y0 + row * TILE
@@ -147,6 +226,7 @@ class Switcher(Gtk.Window):
     # -- input ---------------------------------------------------------------------
     def step(self, n):
         self.pick = (self.pick + n) % len(self.wins)
+        self.want_peek()
         self.area.queue_draw()
         return False
 
@@ -180,8 +260,8 @@ class Switcher(Gtk.Window):
         return False
 
     def on_click(self, _w, ev):
-        col = int((ev.x - 8 - PAD) // TILE)
-        row = int((ev.y - 8 - PAD) // TILE)
+        col = int((ev.x - 8 - PAD - (self.box_w - self.cols * TILE) // 2) // TILE)
+        row = int((ev.y - 8 - PAD - self.peek_h) // TILE)
         i = row * self.cols + col
         if 0 <= col < self.cols and 0 <= i < len(self.wins):
             self.pick = i

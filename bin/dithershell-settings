@@ -56,6 +56,7 @@ WEATHER_UNITS = os.path.join(CONF, "weather-units")
 UNITS = [("°C", "c"), ("°F", "f")]
 BAR_START = os.path.join(CONF, "bar-start")      # d, distro or off (look.lua reads it)
 BAR_WS = os.path.join(CONF, "bar-workspaces")    # how many workspaces the bar always shows
+WS_NAMES = os.path.join(CONF, "workspace-names")  # "web, code, chat": labels after 1, 2, 3
 START_STYLES = [("dithershell d", "d"), ("distro logo", "distro"), ("off", "off")]
 WS_COUNTS = list(range(1, 11))
 NIGHT_TEMPS = [5500, 5000, 4500, 4000, 3500, 3000, 2500]   # night light warmth, kelvin
@@ -595,6 +596,10 @@ class Settings(Gtk.ApplicationWindow):
         self.button_row(self.show_opts, "next wallpaper",
                         lambda *_: self.work(lambda: run(SCRIPTS + "/wallpaper-slideshow", "next")))
         self.desk_flow = self.wallpaper_grid(page, SOURCE_LINK, match=False)
+        self.sub_heading(page, "per workspace")
+        self.ws_walls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self.ws_walls)
+        self.fill_ws_walls()
 
         # look
         self.group("look")
@@ -626,6 +631,9 @@ class Settings(Gtk.ApplicationWindow):
                         run(SCRIPTS + "/sound", "status") == "on",
                         lambda sw, st: self.switch_command(sw, [SCRIPTS + "/sound", "on" if st else "off"],
                                                            [SCRIPTS + "/sound", "status"]))
+        self.switch_row(page, "window peek", "Alt+Tab shows a dithered picture of the picked window",
+                        not os.path.exists(CONF + "/switcher-no-peek"),
+                        lambda _sw, st: self.flag_file(CONF + "/switcher-no-peek", not st))
         self.switch_row(page, "dithered clipboard images", "image previews in the clipboard (Super+V) "
                         "are dithered in the theme's colours",
                         not os.path.exists(CONF + "/clipboard-plain"), self.clipboard_dither)
@@ -687,6 +695,9 @@ class Settings(Gtk.ApplicationWindow):
         self.choice_row(page, "workspaces", "always shown; busy ones past that show too",
                         [str(n) for n in WS_COUNTS], WS_COUNTS.index(ws) if ws in WS_COUNTS else WS_COUNTS.index(9),
                         lambda i: self.write_bar_setting(BAR_WS, str(WS_COUNTS[i])))
+        self.entry_row(page, "workspace names", "after the numbers, split by commas: web, code, chat. "
+                       "Leave one empty to skip it: web, , chat", read_first(WS_NAMES) or "",
+                       lambda text: self.write_bar_setting(WS_NAMES, text.strip()))
 
         page = self.page("dashboard", "dashboard", "the panel at the middle of the top edge")
         self.switch_row(page, "dither album art", "off shows the cover as it is",
@@ -966,6 +977,26 @@ class Settings(Gtk.ApplicationWindow):
             text.append(note_l)
         return text
 
+    def entry_row(self, parent, title, note, text, cb):
+        """A text field; cb(text) once it's changed and Enter is pressed or it loses focus."""
+        row = Gtk.Box(spacing=12)
+        row.add_css_class("ds-row")
+        row.append(self.text_block(title, note))
+        entry = Gtk.Entry(text=text, valign=Gtk.Align.CENTER, width_chars=22)
+        saved = [text]
+
+        def done(*_):
+            if entry.get_text() != saved[0]:
+                saved[0] = entry.get_text()
+                cb(saved[0])
+        entry.connect("activate", done)
+        focus = Gtk.EventControllerFocus()
+        focus.connect("leave", done)
+        entry.add_controller(focus)
+        row.append(entry)
+        parent.append(row)
+        return entry
+
     def choice_row(self, parent, title, note, options, selected, cb):
         row = Gtk.Box(spacing=12)
         row.add_css_class("ds-row")
@@ -987,6 +1018,18 @@ class Settings(Gtk.ApplicationWindow):
             return
         # look.lua rewrites the bar config and restarts the bar
         self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True))
+
+    def flag_file(self, path, present):
+        """Make or remove an empty flag file; lets the switch move (returns False)."""
+        try:
+            if present:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").close()
+            else:
+                os.remove(path)
+        except FileNotFoundError:
+            pass
+        return False
 
     def clipboard_dither(self, _sw, state):
         # scripts/clipboard: plain previews while ~/.config/dithershell/clipboard-plain exists
@@ -1025,6 +1068,28 @@ class Settings(Gtk.ApplicationWindow):
         while child:
             box.remove(child)
             child = box.get_first_child()
+
+    def fill_ws_walls(self):
+        """Workspaces with their own wallpaper (dithershell-wallpaper workspace), each with
+        a clear button."""
+        for child in list(self.ws_walls):
+            self.ws_walls.remove(child)
+        rows = []
+        try:
+            for line in open(os.path.join(CONF, "workspace-wallpapers")):
+                n, _, path = line.rstrip("\n").partition("\t")
+                if n.isdigit():
+                    rows.append((n, path))
+        except OSError:
+            pass
+        if not rows:
+            self.ws_walls.append(self.label("none yet: in the wallpaper picker, shift+enter sets one "
+                                            "for the workspace you're on", "ds-note"))
+        for n, path in rows:
+            def clear(n=n):
+                self.work(lambda: run("dithershell-wallpaper", "workspace", n, "clear"),
+                          lambda _r: self.fill_ws_walls())
+            self.item_row(self.ws_walls, "workspace " + n, os.path.basename(path), [("clear", clear)])
 
     def item_row(self, parent, title, note, buttons=()):
         """A row: title and note on the left, buttons (label, callback) on the right."""

@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""The "wallpaper" theme's two colours, taken from the picked wallpaper.
+
+    wallpaper-theme           work them out again (and reload, if the theme is in use
+                              and they changed)
+    wallpaper-theme show      print "BG FG" for the wallpaper now, change nothing
+    wallpaper-theme IMAGE     print "BG FG" for IMAGE
+
+The background is the wallpaper's main dark colour (its main light one, for a bright
+wallpaper) and the text the other; the two are pulled apart until text reads well.
+Kept in ~/.config/dithershell/wallpaper-theme ("BG FG", then the image they came
+from), which theme.lua reads.
+dithershell-wallpaper runs this whenever the wallpaper changes.
+"""
+import os
+import re
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+OUT = os.path.join(CONF, "wallpaper-theme")
+SOURCE = os.path.join(CONF, "wallpaper-source")
+MIN_GAP = 0.55     # how far apart (0-1 brightness) background and text must be
+
+
+def luma(c):
+    r, g, b = c
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+
+
+def mix(a, b, t):
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def hexc(c):
+    return "#%02x%02x%02x" % c
+
+
+def palette(path):
+    """[(share, (r, g, b))] of the image's main colours, biggest first."""
+    out = subprocess.run(["magick", path + "[0]", "-resize", "96x96", "-colors", "8", "-format", "%c",
+                          "histogram:info:-"], capture_output=True, text=True, timeout=30).stdout
+    found = []
+    for line in out.splitlines():
+        m = re.match(r"\s*(\d+):\s*\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)", line)
+        if m:
+            found.append((int(m.group(1)), tuple(round(float(v)) for v in m.groups()[1:4])))
+    total = sum(n for n, _ in found) or 1
+    return sorted(((n / total, c) for n, c in found), reverse=True)
+
+
+def pick(path):
+    cols = palette(path)
+    if not cols:
+        return None
+    # the average brightness says light or dark
+    avg = sum(share * luma(c) for share, c in cols)
+    main = [c for share, c in cols if share >= 0.06] or [c for _, c in cols]
+    dark = min(main, key=luma)
+    light = max(main, key=luma)
+    # pull them apart: the light one toward a warm white, the dark one toward black
+    for _ in range(40):
+        if luma(light) - luma(dark) >= MIN_GAP:
+            break
+        light = mix(light, (255, 250, 240), 0.12)
+        dark = mix(dark, (8, 8, 10), 0.12)
+    return (light, dark) if avg > 0.55 else (dark, light)
+
+
+def theme_in_use():
+    try:
+        r = subprocess.run(["lua", "-e", 'print(dofile(os.getenv("T")).name)'], capture_output=True, text=True,
+                           env={**os.environ, "T": os.path.join(CONF, "theme.lua")}, timeout=5)
+        return r.stdout.strip() == "wallpaper"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] not in ("show",):
+        got = pick(args[0])
+        if not got:
+            sys.exit("couldn't read " + args[0])
+        print(hexc(got[0]), hexc(got[1]))
+        return
+    src = os.path.realpath(SOURCE)
+    if not os.path.isfile(src):
+        sys.exit("no wallpaper picked")
+    stamp = "%s %d" % (src, os.stat(src).st_mtime_ns)
+    try:
+        old_lines = open(OUT).read().splitlines()
+    except OSError:
+        old_lines = []
+    if args != ["show"] and old_lines[1:2] == [stamp]:
+        return   # this wallpaper's colours are already there
+    got = pick(src)
+    if not got:
+        sys.exit("couldn't read " + src)
+    line = "%s %s" % (hexc(got[0]), hexc(got[1]))
+    if args == ["show"]:
+        print(line)
+        return
+    changed = old_lines[:1] != [line]
+    os.makedirs(CONF, exist_ok=True)
+    with open(OUT + ".tmp", "w") as f:
+        f.write(line + "\n" + stamp + "\n")   # the second line: which image they're from
+    os.replace(OUT + ".tmp", OUT)
+    if changed and theme_in_use():   # new colours: look.lua and the apps follow
+        subprocess.run(["hyprctl", "reload"], capture_output=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -9,6 +9,7 @@
     timer waybar        JSON for the bar's custom/timer module (hidden when nothing runs)
 
 In the launcher: /timer 25, /timer for a pomodoro, /timer stop.
+On the bar: the time left and a strip of dither shades filling up.
 At the end: a notification and the alarm sound. A pomodoro goes on to the next part
 by itself until it's stopped. The state is kept in $XDG_RUNTIME_DIR, so a timer
 doesn't outlive the session.
@@ -65,6 +66,18 @@ def left(state):
     if state.get("paused") is not None:
         return state["paused"]
     return max(0, state["end"] - time.time())
+
+
+def strip(state, cells=6):
+    """How far along, as dither shades: done cells dense, the one in progress lighter."""
+    length = state.get("length") or 1
+    done = min(1.0, max(0.0, 1 - left(state) / length)) * cells
+    full = int(done)
+    out = "▓" * full
+    if full < cells:
+        out += "▒" if done - full >= 0.5 else "░"
+        out += "░" * (cells - full - 1)
+    return out
 
 
 def clock(seconds):
@@ -191,7 +204,8 @@ def main():
             return
         paused = state.get("paused") is not None
         word = state.get("kind", "") if state.get("mode") == "pomodoro" else ""
-        text = "%s %s%s" % (PAUSED if paused else RUNNING, (word + " ") if word else "", clock(left(state)))
+        text = "%s %s%s %s" % (PAUSED if paused else RUNNING, (word + " ") if word else "", clock(left(state)),
+                               strip(state))
         if side_bar():   # a bar on the left or right is narrow: just the time
             text = clock(left(state))
         tip = ("paused, click to go on" if paused else "click to pause") + ", right-click to stop"

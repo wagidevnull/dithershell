@@ -13,6 +13,11 @@
 #   dithershell-wallpaper list         every image in the folder, one path a line
 #   dithershell-wallpaper recipe       how a wallpaper gets recoloured now: the mode, the
 #                                      colours and the cache name's tail; nothing if off
+#   dithershell-wallpaper workspace N FILE | N clear
+#                                      a wallpaper for workspace N only (shift+enter in the
+#                                      picker); the others show the picked one
+#   dithershell-wallpaper workspaces   the workspaces that have their own, "N<tab>FILE"
+#   dithershell-wallpaper render FILE  the file shown for FILE (its recoloured copy, if on)
 #   dithershell-wallpaper apply        show the picked wallpaper, recoloured if palettize is on
 #                                      (look.lua runs this at every reload, so a theme change
 #                                      recolours it)
@@ -33,6 +38,7 @@
 #   lock-wallpaper     hyprlock's wallpaper (a link to "wallpaper" = match desktop)
 #   wallpaper-dir      the folder, if not ~/Pictures/Wallpapers ($WALLPAPER_DIR wins)
 #   wallpaper-subfolders  present: images in folders inside it count too
+#   workspace-wallpapers  "N<tab>FILE" lines: workspaces with their own wallpaper
 
 conf="$HOME/.config/dithershell"
 dir=$(head -n1 "$conf/wallpaper-dir" 2>/dev/null)
@@ -94,6 +100,34 @@ show() {
         setsid -f swaybg -m fill -i "$shown" >/dev/null 2>&1
 }
 
+# rendered SRC: print the file to show for SRC: its recoloured copy (made once) when
+# palettize is on, else SRC itself. Fails, printing SRC, if palettize does.
+rendered() {
+    src=$1
+    if mode=$(palettize_mode) && command -v palettize >/dev/null; then
+        tc=$(theme_colours)
+        name=$(printf '%s\n' "$tc" | sed -n 1p); colours=$(printf '%s\n' "$tc" | sed -n 2p); tag=$(printf '%s\n' "$tc" | sed -n 3p)
+        base=$(basename "$src"); base=${base%.*}
+        out="$cache/$base-$name-$mode$tag.png"
+        if [ ! -f "$out" ]; then
+            mkdir -p "$cache"
+            notify-send -a Wallpaper "Recolouring $base" "$name, $mode" 2>/dev/null
+            palettize "$src" -c "$colours" -m "$mode" -s 2 -o "$out.tmp.png" >/dev/null 2>&1 &&
+                mv -f "$out.tmp.png" "$out" || {
+                rm -f "$out.tmp.png"
+                notify-send -u critical -a Wallpaper "palettize failed" "$base" 2>/dev/null
+                printf '%s\n' "$src"; return 1
+            }
+        fi
+        printf '%s\n' "$out"
+    else
+        printf '%s\n' "$src"
+    fi
+}
+
+# the per-workspace wallpapers' daemon (scripts/workspace-wallpapers) looks again
+ws_refresh() { pkill -u $(id -u) -HUP -f 'scripts/workspace-wallpapers' 2>/dev/null; return 0; }
+
 apply() {
     exec 9>"${XDG_RUNTIME_DIR:-/tmp}/dithershell-wallpaper.lock"
     flock 9
@@ -109,25 +143,12 @@ apply() {
     fi
     src=$(readlink -f "$source_link") || return 1
     [ -f "$src" ] || return 1
-    if mode=$(palettize_mode) && command -v palettize >/dev/null; then
-        tc=$(theme_colours)
-        name=$(printf '%s\n' "$tc" | sed -n 1p); colours=$(printf '%s\n' "$tc" | sed -n 2p); tag=$(printf '%s\n' "$tc" | sed -n 3p)
-        base=$(basename "$src"); base=${base%.*}
-        out="$cache/$base-$name-$mode$tag.png"
-        if [ ! -f "$out" ]; then
-            mkdir -p "$cache"
-            notify-send -a Wallpaper "Recolouring $base" "$name, $mode" 2>/dev/null
-            palettize "$src" -c "$colours" -m "$mode" -s 2 -o "$out.tmp.png" >/dev/null 2>&1 &&
-                mv -f "$out.tmp.png" "$out" || {
-                rm -f "$out.tmp.png"
-                notify-send -u critical -a Wallpaper "palettize failed" "$base" 2>/dev/null
-                show "$src"; return 1
-            }
-        fi
-        show "$out"
-    else
-        show "$src"
-    fi
+    out=$(rendered "$src"); r=$?
+    show "$out"
+    ws_refresh
+    # the "wallpaper" theme's colours follow the picked wallpaper
+    setsid -f "$HOME/.config/hypr/scripts/wallpaper-theme" >/dev/null 2>&1
+    return $r
 }
 
 images() {
@@ -154,6 +175,28 @@ case "$1" in
         esac
         exit ;;
     list) images; exit ;;
+    render)  # the file to show for an image (recoloured once if palettize is on)
+        [ -f "$2" ] || { echo "no such file: $2" >&2; exit 1; }
+        rendered "$(readlink -f "$2")"; exit ;;
+    workspace)  # workspace N FILE | workspace N clear | workspaces
+        ws_file="$conf/workspace-wallpapers"
+        case "$2" in ''|*[!0-9]*) echo "usage: dithershell-wallpaper workspace N FILE|clear" >&2; exit 2 ;; esac
+        mkdir -p "$conf"; touch "$ws_file"
+        grep -v "^$2	" "$ws_file" > "$ws_file.new"
+        if [ "$3" != clear ]; then
+            [ -f "$3" ] || { rm -f "$ws_file.new"; echo "no such file: $3" >&2; exit 1; }
+            printf '%s\t%s\n' "$2" "$(readlink -f "$3")" >> "$ws_file.new"
+        fi
+        sort -n "$ws_file.new" > "$ws_file"; rm -f "$ws_file.new"
+        [ -s "$ws_file" ] || rm -f "$ws_file"
+        # start the daemon if it isn't running (it stays quiet while nothing's set)
+        if pgrep -u $(id -u) -f 'scripts/workspace-wallpapers' >/dev/null; then
+            ws_refresh
+        else   # a new one reads the list as it starts
+            hyprctl dispatch "hl.dsp.exec_cmd(\"$HOME/.config/hypr/scripts/workspace-wallpapers\")" >/dev/null 2>&1
+        fi
+        exit ;;
+    workspaces) cat "$conf/workspace-wallpapers" 2>/dev/null; exit ;;
     recipe)
         mode=$(palettize_mode) && command -v palettize >/dev/null || exit 0
         tc=$(theme_colours)

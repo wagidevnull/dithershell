@@ -14,6 +14,7 @@ Exits 3 if it can't open, so dithershell-wallpaper falls back to rofi.
 import concurrent.futures
 import fcntl
 import hashlib
+import json
 import math
 import os
 import shutil
@@ -464,10 +465,20 @@ class Picker(Gtk.Window):
 
     # --- doing things ----------------------------------------------------------------
 
-    def choose(self):
+    def choose(self, workspace=False):
         if not self.shown:
             return
         path = self.shown[self.sel]
+        if workspace and not LOCK_MODE and path != MATCH:
+            # shift+enter: for the workspace that's open now only
+            ws = self.workspace()
+            if os.environ.get("DS_WALLPAPERS_DRYRUN"):
+                print("would set", path, "for workspace", ws, flush=True)
+                return self.quit()
+            if ws:
+                subprocess.Popen(["dithershell-wallpaper", "workspace", str(ws), path], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            return self.quit()
         if os.environ.get("DS_WALLPAPERS_DRYRUN"):   # testing: say what it would do
             print("would set", path, self.recipe and self.recipe[0] or "plain", flush=True)
             return self.quit()
@@ -492,6 +503,13 @@ class Picker(Gtk.Window):
                 cmd += ["palettize", self.recipe[0] if self.recipe else "off"]
             subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.quit()
+
+    def workspace(self):
+        try:
+            out = subprocess.run(["hyprctl", "activeworkspace", "-j"], capture_output=True, text=True).stdout
+            return json.loads(out)["id"]
+        except (OSError, ValueError, KeyError):
+            return None
 
     def quit(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -652,7 +670,7 @@ class Picker(Gtk.Window):
             else:
                 self.quit()
         elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-            self.choose()
+            self.choose(workspace=bool(ev.state & Gdk.ModifierType.SHIFT_MASK))
         elif k in (Gdk.KEY_Left, Gdk.KEY_Up) or (k == Gdk.KEY_Tab and ev.state & Gdk.ModifierType.SHIFT_MASK) \
                 or k == Gdk.KEY_ISO_Left_Tab:
             self.select(self.sel - 1)
@@ -877,7 +895,8 @@ class Picker(Gtk.Window):
             self.text(cr, self.message, 48, y, 14)
         else:
             self.text(cr, "type to search", 48, y, 14, alpha=0.6)
-        keys = "\u2190 \u2192 move   enter set   del trash   ctrl+o add   ctrl+f folder   esc close"
+        keys = ("\u2190 \u2192 move   enter set   " + ("" if LOCK_MODE else "shift+enter this workspace only   ") +
+                "del trash   ctrl+o add   ctrl+f folder   esc close")
         kw, _ = self.text_size(keys, 13)
         self.text(cr, keys, W - 48 - kw, y + 1, 13, alpha=0.7)
         s.flush()

@@ -29,6 +29,8 @@ import time
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
 SETTINGS = os.environ.get("DS_WIDGETS_SETTINGS") or os.path.join(CONF, "widgets")   # (testing: another file)
 LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-widgets.lock")
+# the widgets set to show on the lock screen, as PNGs + index.json (dithershell-lock)
+LOCKSHOTS = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-lock-widgets")
 SAVER = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "dithershell", "saver")
 
 if sys.argv[1:] in (["reload"], ["edit"], ["note"]):
@@ -1655,6 +1657,9 @@ class Toolbar(Gtk.Window):
             else:
                 self.choice(title, choices, w.item.get(key, default),
                             lambda v, k=key: self.app.set_option(w, k, v))
+        if not isinstance(w, Visualizer):   # (a picture of one would sit still)
+            self.choice("lock screen", [(True, "show"), (False, "hide")], w.item.get("lock", False),
+                        lambda v: self.app.set_option(w, "lock", v))
         bottom = Gtk.Box(spacing=8)
         rm = Gtk.Button(label="remove")
         rm.connect("clicked", lambda _b: self.app.remove(w))
@@ -1846,6 +1851,51 @@ class App:
         self.save()
 
 
+def lock_shots(app):
+    """PNGs of the widgets set to show on the lock screen, and where they go: made when
+    dithershell-lock asks (it leaves a "want" file), and every 10 s while hyprlock runs
+    (its images reload from them)."""
+    os.makedirs(LOCKSHOTS, exist_ok=True)
+    index, keep = [], set()
+    for i, w in enumerate(app.widgets):
+        if not w.item.get("lock") or isinstance(w, Visualizer) or not w.get_visible() or not w.size:
+            continue
+        cw, ch = w.area.get_allocated_width(), w.area.get_allocated_height()
+        if cw < 2 or ch < 2:
+            continue
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, cw, ch)
+        w.draw(w.area, cairo.Context(surf))
+        name = "%d.png" % i
+        path = os.path.join(LOCKSHOTS, name)
+        surf.write_to_png(path + ".tmp")
+        os.replace(path + ".tmp", path)
+        keep.add(name)
+        index.append({"path": path, "x": w.item.get("x", 0), "y": w.item.get("y", 0), "w": cw, "h": ch})
+    for old in os.listdir(LOCKSHOTS):
+        if old.endswith(".png") and old not in keep:
+            os.remove(os.path.join(LOCKSHOTS, old))
+    with open(os.path.join(LOCKSHOTS, "index.json.tmp"), "w") as f:
+        json.dump(index, f)
+    os.replace(os.path.join(LOCKSHOTS, "index.json.tmp"), os.path.join(LOCKSHOTS, "index.json"))
+    return False
+
+
+def watch_lock(app, tick=[0]):
+    """Once a second: a request from dithershell-lock; every 10 s while locked: fresh ones."""
+    want = os.path.join(LOCKSHOTS, "want")
+    tick[0] += 1
+    if os.path.exists(want):
+        try:
+            os.remove(want)
+        except OSError:
+            pass
+        lock_shots(app)
+    elif tick[0] % 10 == 0 and any(w.item.get("lock") for w in app.widgets):
+        if subprocess.run(["pidof", "hyprlock"], capture_output=True).returncode == 0:
+            lock_shots(app)
+    return True
+
+
 def main():
     app = App(edit="--edit" in sys.argv)
     if "--note" in sys.argv:
@@ -1853,6 +1903,7 @@ def main():
     signal.signal(signal.SIGUSR1, lambda *_: GLib.idle_add(app.reload))
     signal.signal(signal.SIGUSR2, lambda *_: GLib.idle_add(app.set_editing, not app.editing))
     signal.signal(signal.SIGRTMIN + 3, lambda *_: GLib.idle_add(app.quick_note))
+    GLib.timeout_add_seconds(1, watch_lock, app)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: GLib.idle_add(Gtk.main_quit))
     Gtk.main()

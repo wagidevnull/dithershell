@@ -119,6 +119,15 @@ local themes = {
     paper = two_tone("#e9e4d6", "#2b2b2b"),     -- light
     sepia = two_tone("#f1e7d0", "#5b4636"),     -- light
     latte = two_tone("#fff6ec", "#302110"),     -- light
+    -- two colours from the wallpaper (scripts/wallpaper-theme works them out)
+    wallpaper = (function()
+        local f = io.open((os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config"))
+            .. "/dithershell/wallpaper-theme", "r")
+        local line = f and f:read("l") or ""
+        if f then f:close() end
+        local bg, fg = line:match("^(#%x%x%x%x%x%x) (#%x%x%x%x%x%x)")
+        return two_tone(bg or "#1b2230", fg or "#d8ceb3")
+    end)(),
     pocket = two_tone("#0f380f", "#9bbc0f"),
 }
 

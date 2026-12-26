@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Per-workspace wallpapers: shows each screen the wallpaper of its workspace.
+
+    workspace-wallpapers     run (from login); quiet while no workspace has its own
+
+Workspaces with their own wallpaper are listed in ~/.config/dithershell/workspace-wallpapers
+("N<tab>FILE" lines, written by `dithershell-wallpaper workspace N FILE`, or shift+enter
+in the picker); the rest show the picked wallpaper. Recoloured like it when palettize
+is on. Follows Hyprland's workspace events; SIGHUP makes it look again (a new
+wallpaper, theme or list). A new swaybg is up before the old one goes, so there's no
+flash between them.
+"""
+import signal
+signal.signal(signal.SIGHUP, signal.SIG_IGN)   # until it's ready (a HUP would end it)
+import fcntl
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+LIST = os.path.join(CONF, "workspace-wallpapers")
+SOURCE = os.path.join(CONF, "wallpaper-source")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+HYPR = os.path.join(RUN, "hypr", os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""))
+
+lock = open(os.path.join(RUN, "dithershell-workspace-wallpapers.lock"), "w")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)   # one is running
+
+
+def hypr(cmd):
+    """A reply from Hyprland's request socket (j/ for JSON)."""
+    import json
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(os.path.join(HYPR, ".socket.sock"))
+        s.sendall(cmd.encode())
+        data = b""
+        while True:
+            part = s.recv(65536)
+            if not part:
+                break
+            data += part
+    return json.loads(data)
+
+
+def overrides():
+    out = {}
+    try:
+        for line in open(LIST):
+            n, _, path = line.rstrip("\n").partition("\t")
+            if n.isdigit() and os.path.isfile(path):
+                out[int(n)] = path
+    except OSError:
+        pass
+    return out
+
+
+rendered = {}   # source image -> what to show (cleared on SIGHUP: the theme may have changed)
+
+
+def render(path):
+    if path not in rendered:
+        r = subprocess.run(["dithershell-wallpaper", "render", path], capture_output=True, text=True)
+        rendered[path] = r.stdout.strip() or path
+    return rendered[path]
+
+
+def swaybgs():
+    r = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "swaybg"], capture_output=True, text=True)
+    return {int(p) for p in r.stdout.split()}
+
+
+class Daemon:
+    def __init__(self):
+        self.shown = None      # {monitor: file} this put up, None while the plain one shows
+        self.wake = threading.Event()
+
+    def wanted(self):
+        """{monitor: file} for now, or None when nothing per-workspace is set."""
+        own = overrides()
+        if not own and self.shown is None:
+            return None
+        try:
+            main = os.path.realpath(SOURCE)
+            mons = hypr("j/monitors")
+        except (OSError, ValueError):
+            return self.shown
+        want = {}
+        for m in mons:
+            ws = (m.get("activeWorkspace") or {}).get("id")
+            src = own.get(ws, main)
+            if os.path.isfile(src):
+                want[m["name"]] = render(src)
+        return want
+
+    def swap(self, want):
+        old = swaybgs()
+        args = ["swaybg"]
+        for mon, path in sorted(want.items()):
+            args += ["-o", mon, "-m", "fill", "-i", path]
+        # started through Hyprland, for a clean signal mask (as dithershell-wallpaper does)
+        cmd = " ".join("'%s'" % a.replace("'", "'\\''") for a in args)
+        r = subprocess.run(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("%s")' % cmd.replace('"', '\\"')],
+                           capture_output=True, text=True)
+        if "ok" not in r.stdout:
+            subprocess.Popen(args, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # wait for the new one to draw, then let the old ones go
+        for _ in range(40):
+            time.sleep(0.05)
+            if swaybgs() - old:
+                break
+        time.sleep(0.35)
+        for pid in old:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+    def prepare(self):
+        """Recolour every listed wallpaper now, so switching to one is quick."""
+        for path in set(overrides().values()) | {os.path.realpath(SOURCE)}:
+            if os.path.isfile(path):
+                render(path)
+
+    def update(self):
+        want = self.wanted()
+        if want is None or want == self.shown:
+            return
+        if not overrides():
+            # nothing per-workspace any more: back to the plain wallpaper, then quiet
+            self.swap(want)
+            self.shown = None
+            return
+        self.swap(want)
+        self.shown = want
+
+    def events(self):
+        """Hyprland's event socket: wake on workspace and screen changes."""
+        while True:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.connect(os.path.join(HYPR, ".socket2.sock"))
+                    buf = b""
+                    while True:
+                        part = s.recv(4096)
+                        if not part:
+                            break
+                        buf += part
+                        while b"\n" in buf:
+                            line, buf = buf.split(b"\n", 1)
+                            ev = line.split(b">>", 1)[0]
+                            if ev in (b"workspacev2", b"focusedmonv2", b"monitoraddedv2", b"monitorremovedv2",
+                                      b"moveworkspacev2"):
+                                self.wake.set()
+            except OSError:
+                pass
+            time.sleep(2)
+
+    def main(self):
+        def hup(*_):
+            rendered.clear()
+            self.shown = {} if self.shown is not None else None   # put it up again
+            self.wake.set()
+        signal.signal(signal.SIGHUP, hup)
+        threading.Thread(target=self.events, daemon=True).start()
+        self.wake.set()
+        while True:
+            self.wake.wait()
+            self.wake.clear()
+            try:
+                self.update()
+                self.prepare()
+            except Exception as e:   # keep running; say what went wrong
+                print("workspace-wallpapers:", e, file=sys.stderr, flush=True)
+
+
+Daemon().main()

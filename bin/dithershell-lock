@@ -66,16 +66,70 @@ def restore():
     os.remove(STATE)
 
 
+def widget_images():
+    """hyprlock image blocks for the desktop widgets set to show on the lock screen
+    (widget editor > lock screen), where they sit on the desktop. The widgets
+    (scripts/widgets) write them when asked and keep them fresh while locked."""
+    try:
+        conf = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "dithershell")
+        if not any(i.get("lock") for i in json.load(open(os.path.join(conf, "widgets"))).get("items", [])):
+            return ""   # none set to (so no waiting)
+    except (OSError, ValueError, AttributeError):
+        return ""
+    shots = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-lock-widgets")
+    index = os.path.join(shots, "index.json")
+    if subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "scripts/widgets"], capture_output=True).returncode:
+        return ""   # no widgets running
+    asked = time.time()
+    os.makedirs(shots, exist_ok=True)
+    open(os.path.join(shots, "want"), "w").close()   # the widgets look once a second
+    for _ in range(30):   # up to 1.5 s for them
+        try:
+            if os.path.getmtime(index) >= asked - 0.05:
+                break
+        except OSError:
+            pass
+        time.sleep(0.05)
+    try:
+        if os.path.getmtime(index) < asked - 0.05:
+            return ""   # widgets not running, or nothing new
+        items = json.load(open(index))
+    except (OSError, ValueError):
+        return ""
+    out = []
+    for it in items:
+        out.append("\nimage {\n    path = %s\n    size = %d\n    rounding = 0\n    border_size = 0\n"
+                   "    reload_time = 10\n    position = %d, %d\n    halign = left\n    valign = top\n}\n"
+                   % (it["path"], min(it["w"], it["h"]), it["x"], -it["y"]))
+    return "".join(out)
+
+
 def lock_config():
     """The taller lock box (with what's playing) when something is playing now.
-    hyprlock can't resize a box while locked, so this is decided as it locks."""
-    conf = os.path.expanduser("~/.config/hypr/hyprlock-media.conf")
+    hyprlock can't resize a box while locked, so this is decided as it locks.
+    With widgets on the lock screen, a copy of it with their images added."""
+    conf = os.path.expanduser("~/.config/hypr/hyprlock.conf")
+    media = os.path.expanduser("~/.config/hypr/hyprlock-media.conf")
     try:
         playing = subprocess.run([os.path.expanduser("~/.config/hypr/scripts/lock-media")],
                                  capture_output=True, text=True, timeout=3).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         playing = ""
-    return ["--config", conf] if playing and os.path.exists(conf) else []
+    if playing and os.path.exists(media):
+        conf = media
+    try:
+        images = widget_images()
+    except (OSError, subprocess.SubprocessError):
+        images = ""
+    if images and os.path.exists(conf):
+        both = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-hyprlock.conf")
+        with open(both, "w") as f:
+            # widgets first, so the lock box draws over any that sit under it
+            f.write("# Written by dithershell-lock: %s with the lock screen widgets.\n" % os.path.basename(conf))
+            f.write(images)
+            f.write(open(conf).read())
+        return ["--config", both]
+    return ["--config", conf] if conf == media else []
 
 
 def lock():

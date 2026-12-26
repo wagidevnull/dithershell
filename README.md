@@ -60,6 +60,8 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
   as you like. `/widgets` (or settings > widgets) opens the editor to add,
   move, resize and set up each one. Outside the editor they stay put and clicks go
   through them. A visualizer can run the full width of the screen, bars up or down.
+  Set a widget's "lock screen" option in the editor to show it on the lock screen too,
+  in the same place.
   Sticky notes are the exception: they sit behind your windows, but you can click
   one to type, drag its striped top to move it and its folded corner to resize it.
   Super+Shift+N brings a note in front of everything to jot something down (and
@@ -73,7 +75,11 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 - `/theme` and `/wallpaper` in the launcher to open those pickers, `/keys` for
   the keybind list, `/overview` for the workspaces. `=` starts a sum: `=12*7`.
 - `/timer 25` starts a 25-minute timer on the bar (`/timer` alone: a pomodoro,
-  `/timer stop` ends it). Click it to pause, right-click to stop.
+  `/timer stop` ends it). Click it to pause, right-click to stop. A strip of dither
+  shades next to the time fills up as it goes.
+- Workspaces can have names after their numbers ("1 web"): settings > bar.
+- Hold Alt in the Alt+Tab switcher and it shows a dithered picture of the picked
+  window, even one on another workspace (settings > effects turns it off).
 - Also in the launcher: `/clip`, `/emoji`, `/pick` (colour), `/shot`, `/record`
   (`/record sound` with audio), `/lock` and `/session`.
 
@@ -115,7 +121,11 @@ cards along the bottom of the screen, with the one you're on shown behind it, in
 theme's colours if palettize is on. Arrow keys or the wheel move, Enter sets it, and
 typing searches. It can also add images (Ctrl+O, or drop them on it), move one to the
 trash (Delete), change the folder (Ctrl+F) and include subfolders (Ctrl+S).
+Shift+Enter sets it for the workspace you're on only; the others keep the main one.
+Settings > wallpaper lists those and clears them.
 `dithershell-wallpaper --lock` picks the lock screen's in the same way.
+
+The "wallpaper" theme takes its two colours from the wallpaper and changes with it.
 
 The wallpaper page in settings can also change the wallpaper on a timer (slideshow),
 going through the folder (`~/Pictures/Wallpapers` unless you pick another) in a
