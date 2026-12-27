@@ -8,6 +8,8 @@
     notifications json     the list as JSON, newest first, for the popup
     notifications seen     mark them all as seen
     notifications hide ID  take one off the list;  notifications clear: all of them
+    notifications lockmark  note the newest one (dithershell-lock, as it locks)
+    notifications lockcount "󰂚 N new" for what came after that (scripts/lock-status)
 
 "Missed" means in mako's history (they timed out or were closed) and newer than the
 last time the list was opened. dithershell's own feedback (caffeine, night light,
@@ -24,6 +26,7 @@ import time
 
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 STATE = os.path.join(RUNTIME, "dithershell-notifications.json")   # pid, seen, cleared, hidden, times
+LOCKMARK = os.path.join(RUNTIME, "dithershell-lock-notifications")  # "mako-pid last-id" as the screen locked
 CONF = os.path.expanduser("~/.config/dithershell")
 OWN = {"Caffeine", "Do not disturb", "Night light", "Recorder", "Wallpaper", "dithershell", "Notifications"}
 # where the list opens, by bar position: rofi location, x offset, y offset
@@ -183,6 +186,27 @@ if __name__ == "__main__":
                         "time": st["times"].get(str(n.get("id"))), "new": n.get("id", 0) > st["seen"],
                         "live": bool(n.get("live")), "actions": bool(n.get("actions"))})
         print(json.dumps(out))
+    elif cmd == "lockmark":
+        # dithershell-lock: note the newest one now, so the lock screen can count what comes after
+        ids = [n.get("id", 0) for n in mako("list") + mako("history")]
+        with open(LOCKMARK, "w") as f:
+            f.write("%s %d %d\n" % (mako_pid(), max(ids, default=0), time.time()))
+    elif cmd == "lockcount":
+        # scripts/lock-status: how many came in since the lock (nothing when none)
+        try:
+            pid, last, since = open(LOCKMARK).read().split()
+            last, since = int(last), int(since)
+        except (OSError, ValueError):
+            sys.exit(0)
+        st = state()
+        if stamp(st):
+            save(st)
+        if pid == mako_pid():
+            n = len([i for i in history(st, live=True) if i.get("id", 0) > last])
+        else:   # mako restarted while locked, so its ids started over: go by when they came
+            n = len([i for i in history(st, live=True) if st["times"].get(str(i.get("id")), 0) >= since])
+        if n:
+            print("󰂚 %d new" % n)
     elif cmd == "seen":
         st = state()
         mark_seen(st, history(st, live=True))

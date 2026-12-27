@@ -641,10 +641,9 @@ os.execute('[ -w /var/lib/dithershell/sddm ] && setsid -f ' .. home ..
     '/.local/bin/dithershell-sddm sync >/dev/null 2>&1')
 -- two layouts: dithershell-lock picks hyprlock-media.conf (a taller box, with what's
 -- playing under the password field) when something is playing as the screen locks
--- a status line at the bottom of the box (scripts/lock-status: battery, weather) when
--- there's a battery or weather is on; the box grows 34 px for it
-local has_bat = io.popen("ls -d /sys/class/power_supply/BAT* 2>/dev/null"):read("*l") ~= nil
-local status_row = has_bat or io.open(home .. "/.config/dithershell/off-weather") == nil
+-- a status line at the bottom of the box (scripts/lock-status: battery, weather, and
+-- notifications that came in while locked); the box grows 34 px for it
+local status_row = true
 local function lock_conf(media)
     local at = media and { BOX = 260, INNER = 234, CLOCK = 65, DATE = 20, INPUT = -35, MEDIA_Y = -88 }
                       or { BOX = 220, INNER = 194, CLOCK = 45, DATE = 0, INPUT = -55 }
@@ -657,9 +656,9 @@ local function lock_conf(media)
     end
     at.BG, at.FG, at.RED = rgba(c.bg), rgba(c.fg), rgba(c.red)
     at.STATUS = status_row and ([[
-# battery and weather
+# battery, weather, notifications while away
 label {
-    text = cmd[update:60000] ]] .. home .. [[/.config/hypr/scripts/lock-status
+    text = cmd[update:10000] ]] .. home .. [[/.config/hypr/scripts/lock-status
     color = ]] .. rgba(c.fg) .. [[
 
     font_family = Terminess Nerd Font

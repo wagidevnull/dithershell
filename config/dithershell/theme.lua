@@ -206,6 +206,19 @@ function M.apply()
         local dir = os.getenv("HOME") .. "/.config/mako"
         local path = dir .. "/config"
         os.execute("mkdir -p '" .. dir .. "'")
+        -- apps whose notifications come in quietly: one name per line in
+        -- ~/.config/dithershell/sound-mute (settings > effects > muted apps)
+        local muted = {}
+        local mf = io.open(os.getenv("HOME") .. "/.config/dithershell/sound-mute", "r")
+        if mf then
+            for raw in mf:lines() do
+                local name = raw:match("^%s*(.-)%s*$")
+                if name ~= "" and not name:find('["\\%c]') then
+                    muted[#muted + 1] = '[app-name="' .. name .. '"]\non-notify=none\n'
+                end
+            end
+            mf:close()
+        end
         local conf = table.concat({
             "# Written by ~/.config/dithershell/theme.lua (theme: " .. theme .. "). Edits are overwritten.",
             "font=Terminus 12",
@@ -235,6 +248,7 @@ function M.apply()
             '[app-name="Night light"]', "on-notify=none", "",
             '[app-name="Do not disturb"]', "on-notify=none", "",
             '[app-name="Notifications"]', "on-notify=none", "",
+            table.concat(muted, "\n"),
             "# makoctl mode -t do-not-disturb (settings menu): hide popups",
             "[mode=do-not-disturb]",
             "invisible=1",

@@ -627,10 +627,17 @@ class Settings(Gtk.ApplicationWindow):
                         behind == "on", lambda sw, st: self.switch_command(
                             sw, [SCRIPTS + "/snow", "behind", "on" if st else "off"],
                             [SCRIPTS + "/snow", "behind", "status"]))
+        sounds_on = run(SCRIPTS + "/sound", "status") == "on"
         self.switch_row(page, "sounds", "quiet blips: volume, notifications, locking, plugging in",
-                        run(SCRIPTS + "/sound", "status") == "on",
+                        sounds_on,
                         lambda sw, st: self.switch_command(sw, [SCRIPTS + "/sound", "on" if st else "off"],
-                                                           [SCRIPTS + "/sound", "status"]))
+                                                           [SCRIPTS + "/sound", "status"],
+                                                           after=lambda ok: self.mute_box.set_visible(
+                                                               run(SCRIPTS + "/sound", "status") == "on")))
+        # apps whose notifications come in without the blip (theme.lua writes them into mako's config)
+        self.mute_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24, visible=sounds_on)
+        page.append(self.mute_box)
+        self.fill_muted()
         self.switch_row(page, "window peek", "Alt+Tab shows a dithered picture of the picked window",
                         not os.path.exists(CONF + "/switcher-no-peek"),
                         lambda _sw, st: self.flag_file(CONF + "/switcher-no-peek", not st))
@@ -1092,6 +1099,56 @@ class Settings(Gtk.ApplicationWindow):
                 self.work(lambda: run("dithershell-wallpaper", "workspace", n, "clear"),
                           lambda _r: self.fill_ws_walls())
             self.item_row(self.ws_walls, "workspace " + n, os.path.basename(path), [("clear", clear)])
+
+    def muted_apps(self):
+        try:
+            return [l.strip() for l in open(CONF + "/sound-mute") if l.strip()]
+        except OSError:
+            return []
+
+    def set_muted(self, names):
+        try:
+            os.makedirs(CONF, exist_ok=True)
+            with open(CONF + "/sound-mute", "w") as f:
+                f.write("".join(n + "\n" for n in names))
+        except OSError:
+            return
+        # theme.lua rewrites mako's config on reload
+        self.work(lambda: subprocess.run(["hyprctl", "reload"], capture_output=True),
+                  lambda _r: self.fill_muted())
+
+    def fill_muted(self):
+        """Muted apps, each with an unmute button, and a menu of apps that sent
+        notifications lately to mute one more."""
+        self.clear(self.mute_box)
+        muted = self.muted_apps()
+        for name in muted:
+            self.item_row(self.mute_box, name, "notifies without a sound",
+                          [("unmute", lambda name=name: self.set_muted([n for n in self.muted_apps() if n != name]))])
+        try:
+            out = subprocess.run(["makoctl", "history", "-j"], capture_output=True, text=True, timeout=2).stdout
+            seen = [n.get("app_name") or "" for n in json.loads(out or "[]") if isinstance(n, dict)]
+        except (OSError, subprocess.SubprocessError, ValueError):
+            seen = []
+        own = {"dithershell", "Caffeine", "Night light", "Do not disturb", "Notifications"}   # quiet already
+        apps = []
+        for name in seen:
+            if name and name not in own and name not in muted and name not in apps \
+                    and not any(c in name for c in '"\\\n'):
+                apps.append(name)
+        row = Gtk.Box(spacing=8)
+        row.add_css_class("ds-row")
+        row.append(self.text_block("mute an app", "its notifications come in without the blip"
+                                   if apps else "no apps have sent notifications lately"))
+        if apps:
+            menu = Gtk.DropDown.new_from_strings(sorted(apps, key=str.lower))
+            menu.set_valign(Gtk.Align.CENTER)
+            row.append(menu)
+            b = Gtk.Button(label="mute", valign=Gtk.Align.CENTER)
+            b.connect("clicked", lambda *_: self.set_muted(
+                self.muted_apps() + [menu.get_selected_item().get_string()]))
+            row.append(b)
+        self.mute_box.append(row)
 
     def item_row(self, parent, title, note, buttons=()):
         """A row: title and note on the left, buttons (label, callback) on the right."""

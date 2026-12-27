@@ -55,6 +55,7 @@ shows it again.
   one. Images show as small dithered previews (or plain ones: settings > effects).
 - Sounds (settings > effects, off at first): quiet 8-bit blips for volume, new
   notifications, locking and plugging in. `share/sounds/make.py` makes them.
+  Noisy apps can be muted there too: their notifications still show, without the blip.
 - On a laptop, the battery saver (settings > effects) turns snow, the visualizer and
   the dither fades off below 20% and switches to power saver, then puts it all back
   when you plug in.
@@ -64,7 +65,8 @@ shows it again.
 - Click the bar's Wi-Fi or Bluetooth box for a small menu: turn it on or off, and
   pick a network (with the password, if it needs one) or a paired device.
   Right-click opens that page in settings.
-- The lock screen shows the battery and the weather under the password field.
+- The lock screen shows the battery, the weather and how many notifications came in
+  while it was locked, under the password field.
 - Desktop widgets: a clock (digital or analog), a calendar, sticky notes, weather,
   system, now playing, a visualizer and any terminal program (fastfetch, lavat, cmatrix), as many of each
   as you like. `/widgets` (or settings > widgets) opens the editor to add,
