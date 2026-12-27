@@ -811,6 +811,8 @@ class Settings(Gtk.ApplicationWindow):
         self.pull_button.connect("clicked", lambda _b: self.pull_updates())
         self.update_note.append(self.pull_button)
         self.about_repo = repo
+        self.item_row(page, "tour", "a quick look around, the one shown at the first login",
+                      [("show", lambda: launch(SCRIPTS + "/tour"))])
         self.about_theme = self.item_row(page, "theme", self.theme_name or "")
         try:
             hypr = json.loads(run("hyprctl", "version", "-j") or "{}")

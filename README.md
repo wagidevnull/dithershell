@@ -38,6 +38,9 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 
 ## Getting around
 
+The first login shows a short tour. `/tour` in the launcher, or settings > about,
+shows it again.
+
 - Top-right corner: quick settings. Bottom-right corner: system menu. Middle of the
   top edge: dashboard (now playing, app volumes, calendar, system stats, weather).
 - Super+Tab shows every workspace. Click a window to go to it, drag it onto
@@ -88,7 +91,7 @@ screen (`dithershell-sddm install`, or the switch in settings > lock screen). Lo
 - Hold Alt in the Alt+Tab switcher and it shows a dithered picture of the picked
   window, even one on another workspace (settings > effects turns it off).
 - Also in the launcher: `/clip`, `/emoji`, `/pick` (colour), `/shot`, `/record`
-  (`/record sound` with audio), `/lock` and `/session`.
+  (`/record sound` with audio), `/lock`, `/session` and `/tour`.
 
 | Key | Does |
 | --- | --- |

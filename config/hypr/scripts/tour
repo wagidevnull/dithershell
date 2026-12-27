@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""A short look around dithershell: a full-screen welcome, then a few cards, each by
+what it's about, with the rest of the screen dimmed in a dither.
+
+    tour            show it (Enter, Space or "next" goes on, Left goes back, Esc stops)
+    tour first      only if it hasn't been shown yet (run at login)
+
+Shown once at the first login; after that from the launcher (/tour) or settings >
+about. ~/.config/dithershell/toured marks it as seen.
+"""
+import fcntl
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+SEEN = os.path.join(CONF, "toured")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+
+if sys.argv[1:] == ["first"] and os.path.exists(SEEN):
+    sys.exit(0)
+_lock = open(os.path.join(RUN, "dithershell-tour.lock"), "w")
+try:
+    fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)   # already showing
+os.makedirs(CONF, exist_ok=True)
+open(SEEN, "w").close()   # seen, even if it's stopped early
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell  # noqa: E402
+import cairo  # noqa: E402
+
+FONT = "Terminess Nerd Font"
+WIDTH = 380       # a card's width
+BAR = 30          # the bar's height (top/bottom); side bars are 44 wide
+SIDE = 44
+CELL = 2          # dither cells, px
+DIM = 0.62        # how much of the screen the dim covers
+PAD = 6           # room around a highlighted thing
+FADE = 150        # px over which the dim fades in around it (the vignette)
+BANDS = 15        # steps in that fade
+RING = 56         # the pulsing marker's size
+SLIDE = 0.28      # s for the highlight to move to the next thing
+BAYER = [[0, 32, 8, 40, 2, 34, 10, 42], [48, 16, 56, 24, 50, 18, 58, 26],
+         [12, 44, 4, 36, 14, 46, 6, 38], [60, 28, 52, 20, 62, 30, 54, 22],
+         [3, 35, 11, 43, 1, 33, 9, 41], [51, 19, 59, 27, 49, 17, 57, 25],
+         [15, 47, 7, 39, 13, 45, 5, 37], [63, 31, 55, 23, 61, 29, 53, 21]]
+
+
+def bayer(x, y):
+    return BAYER[y % 8][x % 8] / 64
+
+
+def theme():
+    out = subprocess.run(
+        ["lua", "-e", 'local c = dofile(os.getenv("T")).colors print(c.bg) print(c.fg)'],
+        capture_output=True, text=True, env={**os.environ, "T": CONF + "/theme.lua"}).stdout.split()
+    return out[:2] if len(out) >= 2 else ["#1b2230", "#d8ceb3"]
+
+
+def rgb(h):
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def read_first(name):
+    try:
+        return open(os.path.join(CONF, name)).readline().strip()
+    except OSError:
+        return ""
+
+
+def bar_position():
+    v = read_first("bar-position")
+    return v if v in ("top", "left", "right") else "bottom"
+
+
+def screen():
+    """The focused monitor's size (logical px)."""
+    try:
+        out = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout
+        for m in json.loads(out):
+            if m.get("focused"):
+                sc = m.get("scale") or 1
+                return round(m["width"] / sc), round(m["height"] / sc)
+    except (OSError, ValueError, KeyError):
+        pass
+    return 1920, 1080
+
+
+def tile(density, colour):
+    """A repeating 16x16 px pattern: colour in the cells a Bayer matrix lets through."""
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 8 * CELL, 8 * CELL)
+    cr = cairo.Context(surf)
+    cr.set_source_rgb(*colour)
+    for y in range(8):
+        for x in range(8):
+            if bayer(x, y) < density:
+                cr.rectangle(x * CELL, y * CELL, CELL, CELL)
+    cr.fill()
+    pat = cairo.SurfacePattern(surf)
+    pat.set_extend(cairo.EXTEND_REPEAT)
+    return pat
+
+
+def steps(W, H, bar):
+    """(title, text, highlight): highlight is a box (x, y, w, h) to show through the dim,
+    or None for a card in the middle."""
+    try:
+        n = int(read_first("bar-workspaces") or 9)
+    except ValueError:
+        n = 9
+    ws_len = 60 + n * 30 + 40          # the start button, the workspaces and the layout
+    right_len = 660                    # the boxes on the right and the clock
+    if bar in ("top", "bottom"):
+        y = 0 if bar == "top" else H - BAR
+        left, right = (0, y, ws_len, BAR), (W - right_len, y, right_len, BAR)
+    else:
+        x = 0 if bar == "left" else W - SIDE
+        left, right = (x, 0, SIDE, ws_len), (x, H - right_len, SIDE, right_len)
+    corner = (W - 90, 0, 90, 90)
+    return [
+        ("dithershell", "", "intro"),
+        ("the bar", "Workspaces: click one, or scroll over them. Super+1 to 9 work too. "
+                    "The logo before them opens settings.", left),
+        ("the bar, right side", "Click a box for its popup: wi-fi, bluetooth, the bell for "
+                                "notifications. Right-click one for its page in settings.", right),
+        ("corners", "Push the pointer into the top-right corner for quick settings, the "
+                    "bottom-right one for the system menu, the middle of the top edge for the dashboard.",
+         corner),
+        ("keys", "Super alone: the launcher. Type / in it for commands: /theme, /wallpaper, "
+                 "/widgets, /timer 25...\nSuper+T: a terminal\nSuper+Tab: every workspace\n"
+                 "Alt+Tab: windows, with a peek at each", None),
+        ("more keys", "Super+V: the clipboard history\nSuper+N: notifications\n"
+                      "Super+Shift+N: a sticky note\nPrint: a screenshot\nSuper+L: lock", None),
+        ("settings", "Themes, wallpapers, widgets, effects and the rest are in settings. "
+                     "Super+/ lists every key.\nThis tour is in settings > about, or /tour.", None),
+    ]
+
+
+def logo_cells(text, size, cell):
+    """The word as cells (x, y, reveal order 0-1), solid at the top and breaking into a
+    dither at the bottom, like the settings window's title."""
+    probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1))
+    probe.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    probe.set_font_size(size)
+    ext = probe.text_extents(text)
+    w, h = int(ext.width) + 8, int(ext.height) + 8
+    surf = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+    cr = cairo.Context(surf)
+    cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(size)
+    cr.move_to(4 - ext.x_bearing, 4 - ext.y_bearing)
+    cr.show_text(text)
+    surf.flush()
+    data, stride = surf.get_data(), surf.get_stride()
+    cells = []
+    rows = h // cell
+    for cy in range(rows):
+        t = cy / rows
+        density = 1.0 if t < 0.25 else 1.0 - 0.9 * (t - 0.25) / 0.75
+        for cx in range(w // cell):
+            if data[(cy * cell + cell // 2) * stride + cx * cell + cell // 2] > 110 and bayer(cx, cy) < density:
+                # reveal: a dither sweep from the left, ragged by the Bayer order
+                order = 0.75 * (cx * cell / w) + 0.25 * bayer(cx + 3, cy + 5)
+                cells.append((cx * cell, cy * cell, order))
+    return cells, w, h
+
+
+class Veil(Gtk.Window):
+    """Full screen: the welcome on the first step, then a dithered dim with a framed
+    hole over what the card is about. Takes the keyboard for the tour."""
+    def __init__(self, tour, W, H, bg, fg):
+        super().__init__()
+        self.tour, self.W, self.H = tour, W, H
+        self.bg, self.fg = rgb(bg), rgb(fg)
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "dithershell-tour-veil")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        GtkLayerShell.set_exclusive_zone(self, -1)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT,
+                     GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(self, edge, True)
+        self.set_app_paintable(True)
+        vis = self.get_screen().get_rgba_visual()
+        if vis:
+            self.set_visual(vis)
+        self.area = Gtk.DrawingArea()
+        self.area.connect("draw", self.draw)
+        self.add(self.area)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("button-press-event", lambda *_: self.tour.intro and self.tour.next())
+        self.connect("key-press-event", self.tour.on_key)
+        self.dim = tile(DIM, self.bg)
+        self.fades = [tile(DIM * k / BANDS, self.bg) for k in range(BANDS + 1)]
+        self.levels = [tile(d / 16, self.fg) for d in range(17)]   # for the welcome's backdrop
+        size = max(48, min(140, W // 11))
+        self.logo, self.logo_w, self.logo_h = logo_cells("dithershell", size, 4 if size >= 96 else CELL)
+        self.logo_cell = 4 if size >= 96 else CELL
+        self.hole = None          # (x, y, w, h) shown now
+        self.hole_from = None
+        self.hole_to = None
+        self.moved = 0
+        self.start = time.monotonic()
+        self.tick_id = self.add_tick_callback(self.tick)
+        self.show_all()
+
+    def set_hole(self, box):
+        self.hole_from = self.hole or (box if box else None)
+        self.hole_to = box
+        self.moved = time.monotonic()
+        self.area.queue_draw()
+
+    def tick(self, *_):
+        self.area.queue_draw()
+        return True
+
+    def current_hole(self):
+        if self.hole_to is None:
+            return None
+        if self.hole_from is None:
+            return self.hole_to
+        t = min(1.0, (time.monotonic() - self.moved) / SLIDE)
+        t = 1 - (1 - t) ** 3   # ease out
+        self.hole = tuple(a + (b - a) * t for a, b in zip(self.hole_from, self.hole_to))
+        return self.hole
+
+    def draw(self, _w, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        if self.tour.intro:
+            self.draw_intro(cr)
+            return True
+        hole = self.current_hole()
+        if not hole:
+            cr.set_source(self.dim)
+            cr.paint()
+            return True
+        x, y, w, h = (round(v) for v in hole)
+        x, y, w, h = x - PAD, y - PAD, w + 2 * PAD, h + 2 * PAD
+        # a vignette: full dim far off, thinning in dither steps to none on the thing
+        step = FADE / BANDS
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.set_source(self.dim)
+        cr.rectangle(0, 0, self.W, self.H)
+        self.rounded(cr, x - FADE, y - FADE, w + 2 * FADE, h + 2 * FADE, FADE)
+        cr.fill()
+        for k in range(BANDS, 0, -1):
+            outer, inner = k * step, (k - 1) * step
+            cr.set_source(self.fades[k])
+            self.rounded(cr, x - outer, y - outer, w + 2 * outer, h + 2 * outer, outer)
+            self.rounded(cr, x - inner, y - inner, w + 2 * inner, h + 2 * inner, inner)
+            cr.fill()
+        cr.set_fill_rule(cairo.FILL_RULE_WINDING)
+        self.draw_marker(cr, x + w / 2, y + h / 2)
+        return True
+
+    def rounded(self, cr, x, y, w, h, r):
+        r = min(r, w / 2, h / 2)
+        if r <= 0:
+            cr.rectangle(x, y, w, h)
+            return
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
+    def draw_marker(self, cr, cx, cy):
+        """A ring that breathes out from the spot and thins away, in 2 px cells."""
+        phase = ((time.monotonic() - self.moved) % 1.4) / 1.4
+        r = 8 + 20 * phase
+        fade = 1 - phase
+        ox, oy = int(cx) - RING // 2, int(cy) - RING // 2
+        c = RING / 2
+        cr.set_source_rgb(*self.fg)
+        for y in range(0, RING, CELL):
+            for x in range(0, RING, CELL):
+                d = math.hypot(x + 1 - c, y + 1 - c)
+                if (abs(d - r) < 2.5 and bayer(x // CELL, y // CELL) < fade) or d < 3.5:
+                    cr.rectangle(ox + x, oy + y, CELL, CELL)
+        cr.fill()
+
+    def draw_intro(self, cr):
+        W, H = self.W, self.H
+        t = time.monotonic() - self.start
+        cr.set_source_rgb(*self.bg)
+        cr.paint()
+        # a dithered tide along the bottom third, rising and falling
+        band = 8
+        top = int(H * 0.6)
+        for y in range(top, H, band):
+            depth = (y - top) / (H - top)
+            wave = 0.5 + 0.5 * math.sin(t * 1.1 + y / 70)
+            level = int(16 * max(0.0, min(1.0, depth * 0.85 + 0.15 * wave - 0.08)))
+            if level:
+                cr.set_source(self.levels[level])
+                cr.rectangle(0, y, W, band)
+                cr.fill()
+        # the logo, dithering in over the first second and a half
+        p = min(1.0, t / 1.4)
+        lx = (W - self.logo_w) // 2
+        ly = int(H * 0.36) - self.logo_h // 2
+        c = self.logo_cell
+        cr.set_source_rgb(*self.fg)
+        for x, y, order in self.logo:
+            if order <= p * 1.05:
+                cr.rectangle(lx + x, ly + y, c, c)
+        cr.fill()
+        # the words under it, once the logo is in
+        a = max(0.0, min(1.0, (t - 1.1) / 0.5))
+        if a > 0:
+            self.text(cr, "a quick look around", W / 2, ly + self.logo_h + 34, 22, a)
+            self.text(cr, "enter: start    esc: skip", W / 2, ly + self.logo_h + 78, 15, a * 0.7)
+
+    def text(self, cr, s, cx, y, size, alpha):
+        cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(size)
+        ext = cr.text_extents(s)
+        cr.set_source_rgba(*self.fg, alpha)
+        cr.move_to(cx - ext.width / 2 - ext.x_bearing, y)
+        cr.show_text(s)
+
+
+class Tour(Gtk.Window):
+    """The card. The veil under it has the keyboard; buttons work with the pointer."""
+    def __init__(self):
+        self.W, self.H = screen()
+        self.bar = bar_position()
+        self.steps = steps(self.W, self.H, self.bar)
+        self.i = 0
+        self.intro = True
+        bg, fg = theme()
+        self.veil = Veil(self, self.W, self.H, bg, fg)
+        super().__init__()
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "dithershell-tour")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.TOP, True)
+        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.LEFT, True)
+        self.set_size_request(WIDTH, -1)
+        css = Gtk.CssProvider()
+        css.load_from_data(("""
+            * { font-family: '%(font)s'; font-size: 15px; color: %(fg)s; border-radius: 0;
+                box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; outline: none; }
+            window { background: %(bg)s; border: 2px solid %(fg)s; }
+            .ds-frame { border: 2px solid %(fg)s; margin: 4px; padding: 10px 12px 12px; }
+            .title { font-weight: bold; font-size: 17px; }
+            .note { opacity: 0.7; font-size: 13px; }
+            button { background: %(bg)s; border: 2px solid %(fg)s; padding: 3px 10px; min-height: 0; }
+            button:hover, button.main { background: %(fg)s; }
+            button:hover label, button.main label { color: %(bg)s; }
+            separator { background: %(fg)s; min-height: 2px; margin: 6px 0; }
+        """ % dict(bg=bg, fg=fg, font=FONT)).encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        frame.get_style_context().add_class("ds-frame")
+        self.add(frame)
+        head = Gtk.Box(spacing=8)
+        self.title = Gtk.Label(xalign=0)
+        self.title.get_style_context().add_class("title")
+        head.pack_start(self.title, True, True, 0)
+        self.count = Gtk.Label()
+        self.count.get_style_context().add_class("note")
+        head.pack_end(self.count, False, False, 0)
+        frame.pack_start(head, False, False, 0)
+        frame.pack_start(Gtk.Separator(), False, False, 0)
+        self.text = Gtk.Label(xalign=0, wrap=True, max_width_chars=40)
+        self.text.set_size_request(WIDTH - 40, -1)
+        frame.pack_start(self.text, False, False, 0)
+        frame.pack_start(Gtk.Separator(), False, False, 0)
+        foot = Gtk.Box(spacing=8)
+        self.stop_btn = Gtk.Button(label="stop", can_focus=False)
+        self.stop_btn.connect("clicked", lambda *_: self.quit())
+        foot.pack_start(self.stop_btn, False, False, 0)
+        self.next_btn = Gtk.Button(label="next", can_focus=False)
+        self.next_btn.get_style_context().add_class("main")
+        self.next_btn.connect("clicked", lambda *_: self.next())
+        foot.pack_end(self.next_btn, False, False, 0)
+        self.back_btn = Gtk.Button(label="back", can_focus=False)
+        self.back_btn.connect("clicked", lambda *_: self.go(self.i - 1))
+        foot.pack_end(self.back_btn, False, False, 0)
+        frame.pack_start(foot, False, False, 0)
+        self.go(0)
+
+    def go(self, i):
+        self.i = max(0, min(i, len(self.steps) - 1))
+        title, text, where = self.steps[self.i]
+        self.intro = where == "intro"
+        if self.intro:
+            self.hide()
+            self.veil.start = time.monotonic()
+            self.veil.hole = self.veil.hole_from = self.veil.hole_to = None
+            self.veil.area.queue_draw()
+            return
+        self.title.set_text(title)
+        self.text.set_text(text)
+        self.count.set_text("%d / %d" % (self.i, len(self.steps) - 1))
+        last = self.i == len(self.steps) - 1
+        self.next_btn.set_label("open settings" if last else "next")
+        self.stop_btn.set_label("done" if last else "stop")
+        self.show_all()
+        _, nat = self.get_preferred_size()
+        w, h = WIDTH, nat.height
+        self.veil.set_hole(where)
+        if where is None:
+            x, y = (self.W - w) // 2, (self.H - h) // 2
+        else:
+            bx, by, bw, bh = where
+            gap = 40
+            if bw < bh or (bx > self.W - 150 and by < 150):
+                # a side bar or the corner: beside it, toward the middle
+                x = bx + bw + gap if bx < self.W / 2 else bx - gap - w
+                y = by + gap if by < 150 else (by + bh - h if by + bh > self.H - 150 else by + bh // 2 - h // 2)
+                if bw < bh and by + bh > self.H - 150:
+                    y = by + bh - h
+            else:
+                # along a top or bottom bar: above or below it
+                x = bx + bw // 2 - w // 2
+                y = by + bh + gap if by < self.H / 2 else by - gap - h
+            x = max(12, min(x, self.W - w - 12))
+            y = max(12, min(y, self.H - h - 12))
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.LEFT, x)
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.TOP, y)
+        self.resize(w, 1)
+
+    def next(self):
+        if self.i == len(self.steps) - 1:
+            subprocess.Popen(["dithershell-settings"], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.quit()
+        else:
+            self.go(self.i + 1)
+
+    def on_key(self, _w, ev):
+        k = ev.keyval
+        if k == Gdk.KEY_Escape:
+            self.quit()
+        elif k in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            self.next()
+        elif k == Gdk.KEY_Right:
+            self.go(self.i + 1)
+        elif k in (Gdk.KEY_Left, Gdk.KEY_BackSpace):
+            self.go(self.i - 1)
+        else:
+            return False
+        return True
+
+    def quit(self, *_):
+        Gtk.main_quit()
+
+
+def main():
+    Tour()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

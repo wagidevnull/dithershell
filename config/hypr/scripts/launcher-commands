@@ -16,6 +16,7 @@
 #   /record      start or stop a screen recording (/record sound: with audio)
 #   /lock        lock the screen
 #   /session     log out, restart, shut down
+#   /tour        the first-login look around
 #   =EXPR        calculator (scripts/calc), e.g. =12*7
 # Anything else does nothing.
 scripts="$HOME/.config/hypr/scripts"
@@ -40,5 +41,6 @@ case "$cmd" in
     "/record sound") later "$scripts/record -s" ;;
     /lock) later 'loginctl lock-session' ;;
     /session) later "$scripts/session-menu" ;;
+    /tour) later "$scripts/tour" ;;
     =*) setsid -f "$scripts/calc" "$cmd" >/dev/null 2>&1 ;;
 esac
