@@ -196,21 +196,18 @@ create_bind({ vars.kbMediaPrev, "XF86AudioPrev" }, hl.dsp.exec_cmd("playerctl pr
 create_bind({ vars.kbMediaStop, "XF86AudioStop" }, hl.dsp.exec_cmd("playerctl stop"), locked)
 
 -- Volume
-create_bind({ vars.kbVolumeMute, "XF86AudioMute" }, hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" .. osd .. "volume"), locked)
-create_bind("XF86AudioMicMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle" .. osd .. "mic"), locked)
+-- volume and mic: the popup makes the change itself, so a held key doesn't fall behind
+local osd_cmd = "~/.config/hypr/scripts/osd "
+create_bind({ vars.kbVolumeMute, "XF86AudioMute" }, hl.dsp.exec_cmd(osd_cmd .. "volume mute"), locked)
+create_bind("XF86AudioMicMute", hl.dsp.exec_cmd(osd_cmd .. "mic mute"), locked)
 create_bind(
     "XF86AudioRaiseVolume",
-    hl.dsp.exec_cmd(
-        "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0; wpctl set-volume -l " ..
-        (vars.volumeMax / 100) .. " @DEFAULT_AUDIO_SINK@ " .. vars.volumeStep .. "%+" .. osd .. "volume"
-    ),
+    hl.dsp.exec_cmd(osd_cmd .. "volume up " .. math.floor(vars.volumeStep) .. " " .. math.floor(vars.volumeMax)),
     locked_repeating
 )
 create_bind(
     "XF86AudioLowerVolume",
-    hl.dsp.exec_cmd(
-        "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0; wpctl set-volume @DEFAULT_AUDIO_SINK@ " .. vars.volumeStep .. "%-" .. osd .. "volume"
-    ),
+    hl.dsp.exec_cmd(osd_cmd .. "volume down " .. math.floor(vars.volumeStep)),
     locked_repeating
 )
 

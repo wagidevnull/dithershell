@@ -5,11 +5,18 @@ what changed (through a FIFO), and it shows the new level for SHOW ms. Clicks go
 through it. Hiding it lets the layer fade dither it out.
 
     osd-popup [volume|mic|brightness]    (scripts/osd starts it if it isn't running)
+
+For volume and mic, scripts/osd hands over the change itself ("volume up 10 100",
+"volume down 10", "volume mute", "mic mute"): the popup shows the new level at once
+from what it last read, and makes the change in a thread, where a held key's repeats
+are added up into one wpctl call. wpctl takes ~70 ms a call, so doing it per key
+press, in order, left the popup well behind the key.
 """
 import os
 import re
 import subprocess
 import sys
+import threading
 
 import gi
 
@@ -54,18 +61,36 @@ def bayer(x, y):
     return (v + 0.5) / 64.0
 
 
+_theme = [None, None]   # theme.lua's mtime, colours
+
+
+def theme_cached():
+    try:
+        mtime = os.stat(CONF + "/theme.lua").st_mtime
+    except OSError:
+        mtime = 0
+    if _theme[0] != mtime:
+        _theme[:] = [mtime, theme()]
+    return _theme[1]
+
+
+def target(kind):
+    return "@DEFAULT_AUDIO_SINK@" if kind == "volume" else "@DEFAULT_AUDIO_SOURCE@"
+
+
+def audio_state(kind, level, muted):
+    if kind == "mic":
+        return ("󰍭" if muted else "󰍬"), level, muted
+    icon = "󰖁" if muted or level == 0 else ("󰖀" if level < 0.5 else "󰕾")
+    return icon, level, muted
+
+
 def read(kind):
     """(icon, level 0-1+, muted) for volume, mic or brightness."""
     if kind in ("volume", "mic"):
-        target = "@DEFAULT_AUDIO_SINK@" if kind == "volume" else "@DEFAULT_AUDIO_SOURCE@"
-        out = subprocess.run(["wpctl", "get-volume", target], capture_output=True, text=True).stdout
+        out = subprocess.run(["wpctl", "get-volume", target(kind)], capture_output=True, text=True).stdout
         m = re.search(r"([\d.]+)", out)
-        level = float(m.group(1)) if m else 0.0
-        muted = "MUTED" in out
-        if kind == "mic":
-            return ("󰍭" if muted else "󰍬"), level, muted
-        icon = "󰖁" if muted or level == 0 else ("󰖀" if level < 0.5 else "󰕾")
-        return icon, level, muted
+        return audio_state(kind, float(m.group(1)) if m else 0.0, "MUTED" in out)
     out = subprocess.run(["brightnessctl", "-m"], capture_output=True, text=True).stdout
     m = re.search(r",(\d+)%", out)
     return "󰃠", (int(m.group(1)) / 100 if m else 0.0), False
@@ -86,6 +111,11 @@ class Osd(Gtk.Window):
         self.connect("realize", lambda *_: self.get_window().input_shape_combine_region(cairo.Region(), 0, 0))
         self.state = ("", 0.0, False)
         self.hide_timer = None
+        self.known = {}       # kind -> (level, muted), as last read or guessed
+        self.pending = {}     # kind -> changes not made yet: delta, toggle, max
+        self.lock = threading.Lock()
+        self.busy = False
+        threading.Thread(target=self.prime, daemon=True).start()
 
         if os.path.exists(FIFO) and not stat_is_fifo(FIFO):
             os.remove(FIFO)
@@ -102,15 +132,88 @@ class Osd(Gtk.Window):
         except BlockingIOError:
             return True
         *lines, self.buf = self.buf.split(b"\n")
-        if lines:
-            self.show_kind(lines[-1].decode(errors="ignore").strip())
+        shows = []
+        for line in lines:
+            words = line.decode(errors="ignore").split()
+            if len(words) >= 2 and words[0] in ("volume", "mic") and words[1] in ("up", "down", "mute"):
+                self.change(*words[:4])
+            elif words:
+                shows.append(words[0])
+        if shows:
+            self.show_kind(shows[-1])
         return True
+
+    def change(self, kind, act, step="5", top="100"):
+        """Show the change now (guessed from the last level), make it in the thread."""
+        try:
+            step, top = int(step) / 100, int(top) / 100
+        except ValueError:
+            return
+        with self.lock:
+            p = self.pending.setdefault(kind, {"delta": 0.0, "toggle": False, "max": top})
+            if act == "mute":
+                p["toggle"] = not p["toggle"]
+            else:
+                p["delta"] += step if act == "up" else -step
+                p["max"] = top
+            start = not self.busy
+            self.busy = True
+        if kind in self.known:
+            level, muted = self.known[kind]
+            if act == "mute":
+                muted = not muted
+            else:
+                level = max(0.0, min(top, level + step) if act == "up" else level - step)
+                muted = False if kind == "volume" else muted
+            self.known[kind] = (level, muted)
+            self.show_state(audio_state(kind, level, muted))
+        if start:
+            threading.Thread(target=self.work, daemon=True).start()
+
+    def work(self):
+        while True:
+            with self.lock:
+                if not self.pending:
+                    self.busy = False
+                    return
+                kind, p = self.pending.popitem()
+            t = target(kind)
+            if p["toggle"]:
+                subprocess.run(["wpctl", "set-mute", t, "toggle"], capture_output=True)
+            if p["delta"]:
+                if kind == "volume":   # a volume key unmutes
+                    subprocess.run(["wpctl", "set-mute", t, "0"], capture_output=True)
+                step = "%d%%%s" % (round(abs(p["delta"]) * 100), "+" if p["delta"] > 0 else "-")
+                limit = ["-l", "%g" % p["max"]] if p["delta"] > 0 else []
+                subprocess.run(["wpctl", "set-volume", *limit, t, step], capture_output=True)
+            state = read(kind)
+            GLib.idle_add(self.read_back, kind, state)
+
+    def read_back(self, kind, state):
+        with self.lock:
+            if kind in self.pending:
+                return False   # more on the way; keep the guess until those are made
+        self.known[kind] = (state[1], state[2])
+        self.show_state(state)   # corrects the guess (or shows it, the first time)
+        return False
+
+    def prime(self):
+        """Read the levels once at start, so the first key press can be shown at once."""
+        for kind in ("volume", "mic"):
+            state = read(kind)
+            GLib.idle_add(lambda k=kind, st=state: self.known.setdefault(k, (st[1], st[2])) and False)
 
     def show_kind(self, kind):
         if kind not in ("volume", "mic", "brightness"):
             return
-        self.state = read(kind)
-        self.bg, self.fg = (rgb(c) for c in theme())
+        state = read(kind)
+        if kind != "brightness":
+            self.known[kind] = (state[1], state[2])
+        self.show_state(state)
+
+    def show_state(self, state):
+        self.state = state
+        self.bg, self.fg = (rgb(c) for c in theme_cached())
         # above the bar when it's at the bottom, else near the bottom edge
         GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 90 if bar_position() == "bottom" else 60)
         self.area.queue_draw()
