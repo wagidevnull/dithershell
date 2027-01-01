@@ -62,6 +62,9 @@ shows it again.
   doesn't count).
 - Super+V opens the clipboard history: type to search, Enter copies, Delete removes
   one. Images show as small dithered previews (or plain ones: settings > effects).
+- A themed password prompt for apps that need admin rights (settings > session, off
+  at first). polkit's own helper checks the password; polkit-gnome's prompt takes over
+  if it's off or can't start.
 - Sounds (settings > effects, off at first): quiet 8-bit blips for volume, new
   notifications, locking and plugging in. `share/sounds/make.py` makes them.
   Noisy apps can be muted there too: their notifications still show, without the blip.

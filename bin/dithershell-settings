@@ -54,7 +54,8 @@ WIDGETS_FILE = os.path.join(CONF, "widgets")    # desktop widgets (scripts/widge
 OFF_ART_DITHER = os.path.join(CONF, "off-art-dither")   # the dashboard's album art in full colour   # the dashboard's weather, off while this exists
 WEATHER_UNITS = os.path.join(CONF, "weather-units")
 REPLAY = os.path.join(CONF, "replay")   # instant replay: "SECONDS [sound]", on while it exists
-LYRICS = os.path.join(CONF, "lyrics")   # synced lyrics on the dashboard (scripts/lyrics), on while this exists
+LYRICS = os.path.join(CONF, "lyrics")
+POLKIT_THEMED = os.path.join(CONF, "polkit-themed")   # the themed password prompt, on while it exists   # synced lyrics on the dashboard (scripts/lyrics), on while this exists
 UNITS = [("°C", "c"), ("°F", "f")]
 BAR_START = os.path.join(CONF, "bar-start")      # d, distro or off (look.lua reads it)
 BAR_WS = os.path.join(CONF, "bar-workspaces")    # how many workspaces the bar always shows
@@ -788,6 +789,10 @@ class Settings(Gtk.ApplicationWindow):
             b.connect("clicked", lambda _b, n=name, c=cmd: self.ask(n, c))
             page.append(b)
         page.append(self.confirm)
+        # the password prompt for admin tasks (scripts/polkit-agent); polkit-gnome's when off
+        self.switch_row(page, "themed password prompt", "asks for your password in the theme's look "
+                        "when an app needs admin rights. Off: the GNOME one.",
+                        os.path.exists(POLKIT_THEMED), self.on_polkit_themed)
 
         self.about_page()
 
@@ -1919,6 +1924,13 @@ class Settings(Gtk.ApplicationWindow):
             time.sleep(1)
             subprocess.run([SCRIPTS + "/record", "replay", "start"], capture_output=True)
         threading.Thread(target=restart, daemon=True).start()
+
+    def on_polkit_themed(self, sw, state):
+        self.flag_file(POLKIT_THEMED, state)
+        # swap the running prompt now (either kind stops; the new one reads the switch)
+        subprocess.Popen([SCRIPTS + "/polkit-agent", "restart"], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+        return False
 
     def on_lyrics(self, sw, state):
         try:
