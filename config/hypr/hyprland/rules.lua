@@ -231,3 +231,4 @@ hl.layer_rule({ match = { namespace = "logout_dialog" }, animation = "fade" })  
 hl.layer_rule({ match = { namespace = "selection" }, animation = "fade" })                  -- slurp
 hl.layer_rule({ match = { namespace = "wayfreeze" }, animation = "fade" })                  -- wayfreeze
 hl.layer_rule({ match = { namespace = "rofi" }, animation = "fade" })                     -- rofi
+hl.layer_rule({ match = { namespace = "wallpaper" }, animation = "fade" })                -- swaybg: a new wallpaper fades (dithers) in

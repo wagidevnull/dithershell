@@ -13,6 +13,7 @@ flash between them.
 import signal
 signal.signal(signal.SIGHUP, signal.SIG_IGN)   # until it's ready (a HUP would end it)
 import fcntl
+import json
 import os
 import socket
 import subprocess
@@ -76,6 +77,15 @@ def swaybgs():
     return {int(p) for p in r.stdout.split()}
 
 
+def layer_pids():
+    """pids of the programs with a layer on screen."""
+    try:
+        out = json.loads(subprocess.run(["hyprctl", "layers", "-j"], capture_output=True, text=True).stdout)
+    except ValueError:
+        return set()
+    return {l.get("pid") for mon in out.values() for level in mon.get("levels", {}).values() for l in level}
+
+
 class Daemon:
     def __init__(self):
         self.shown = None      # {monitor: file} this put up, None while the plain one shows
@@ -110,12 +120,14 @@ class Daemon:
                            capture_output=True, text=True)
         if "ok" not in r.stdout:
             subprocess.Popen(args, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # wait for the new one to draw, then let the old ones go
-        for _ in range(40):
+        # wait for the new one's layer to be up, then for its fade in (fadeLayers, ~0.5 s),
+        # then let the old ones go
+        for _ in range(60):
             time.sleep(0.05)
-            if swaybgs() - old:
+            new = swaybgs() - old
+            if new and new & layer_pids():
                 break
-        time.sleep(0.35)
+        time.sleep(0.6)
         for pid in old:
             try:
                 os.kill(pid, signal.SIGTERM)

@@ -89,15 +89,32 @@ theme_colours() {
 }
 
 # show FILE: point the wallpaper link at FILE and restart swaybg if it changed
+# The new swaybg starts over the old one and fades (dithers) in; the old one goes only
+# once the new one has drawn, so there's no blank frame. Changes while one is going
+# (holding a key in the picker) just move the link: the one going picks up the last.
 show() {
-    [ "$(readlink "$shown")" = "$1" ] && return 0
+    [ "$(readlink "$shown")" = "$1" ] && pgrep -u "$(id -u)" -x swaybg >/dev/null && return 0
     ln -sfn "$1" "$shown.new" && mv -Tf "$shown.new" "$shown"
-    pkill -u $(id -u) -x swaybg
-    i=0; while pgrep -u $(id -u) -x swaybg >/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
-    pkill -u $(id -u) -KILL -x swaybg 2>/dev/null
-    # started by Hyprland, so it gets a clean signal mask (a later pkill can stop it)
-    hyprctl dispatch "hl.dsp.exec_cmd(\"swaybg -m fill -i $shown\")" >/dev/null 2>&1 ||
-        setsid -f swaybg -m fill -i "$shown" >/dev/null 2>&1
+    (
+        flock -n 9 || exit 0
+        while :; do
+            want=$(readlink "$shown")
+            old=$(pgrep -u "$(id -u)" -x swaybg)
+            # started by Hyprland, so it gets a clean signal mask (a later pkill can stop it)
+            hyprctl dispatch "hl.dsp.exec_cmd(\"swaybg -m fill -i $shown\")" 2>/dev/null | grep -q ok ||
+                setsid -f swaybg -m fill -i "$shown" >/dev/null 2>&1
+            # wait for its layer to be up (3 s at most), then for the fade (~0.5 s)
+            i=0
+            while [ $i -lt 60 ]; do
+                new=$(pgrep -u "$(id -u)" -x swaybg | grep -vxF "$old")
+                [ -n "$new" ] && hyprctl layers -j 2>/dev/null | grep -qE "\"pid\": *$(printf '%s' "$new" | head -n1)([^0-9]|\$)" && break
+                sleep 0.05; i=$((i + 1))
+            done
+            sleep 0.6
+            [ -n "$old" ] && kill $old 2>/dev/null
+            [ "$(readlink "$shown")" = "$want" ] && break
+        done
+    ) 9>"${XDG_RUNTIME_DIR:-/tmp}/dithershell-wallpaper-show.lock"
 }
 
 # rendered SRC: print the file to show for SRC: its recoloured copy (made once) when
