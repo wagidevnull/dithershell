@@ -54,6 +54,8 @@ shows it again.
 - Game mode (`/game`, or settings > toggles) drops the animations, window frames and
   gaps, allows tearing for games, and pauses snow and the visualizer. A controller icon
   shows on the bar while it's on; click it to turn it off.
+- A small popup above the bar shows volume and brightness as they change, and also caps
+  lock, a new keyboard layout (with more than one set up) and a new audio output.
 - A mic or screen-share icon shows on the bar while an app uses them (the visualizer
   doesn't count).
 - Super+V opens the clipboard history: type to search, Enter copies, Delete removes

@@ -4,10 +4,12 @@
 #       make the change and show it: the popup does it, so held keys keep up
 #   osd volume | mic | brightness
 #       show the level after something else changed it
+#   osd caps | layout | output
+#       show caps lock, the keyboard layout or the audio output (a line of text)
 # Hands the line to the running popup through its FIFO, or makes the change here and
 # starts the popup.
 fifo="${XDG_RUNTIME_DIR:-/tmp}/dithershell-osd"
-case "$1" in volume|mic|brightness) ;; *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;; esac
+case "$1" in volume|mic|brightness|caps|layout|output) ;; *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;; esac
 case "${2:-}" in ""|up|down|mute) ;; *) echo "osd: up, down or mute" >&2; exit 2 ;; esac
 for n in "${3:-5}" "${4:-100}"; do case "$n" in ""|*[!0-9]*) echo "osd: STEP and MAX are numbers" >&2; exit 2 ;; esac; done
 [ "$1" = volume ] && "$HOME/.config/hypr/scripts/sound" tick &   # when sounds are on

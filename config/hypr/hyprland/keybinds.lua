@@ -199,6 +199,9 @@ create_bind({ vars.kbMediaStop, "XF86AudioStop" }, hl.dsp.exec_cmd("playerctl st
 -- volume and mic: the popup makes the change itself, so a held key doesn't fall behind
 local osd_cmd = "~/.config/hypr/scripts/osd "
 create_bind({ vars.kbVolumeMute, "XF86AudioMute" }, hl.dsp.exec_cmd(osd_cmd .. "volume mute"), locked)
+-- caps lock: the popup says on or off (the key still works; the popup reads the new
+-- state a moment later)
+create_bind("Caps_Lock", hl.dsp.exec_cmd(osd_cmd .. "caps"), { non_consuming = true, locked = true })
 create_bind("XF86AudioMicMute", hl.dsp.exec_cmd(osd_cmd .. "mic mute"), locked)
 create_bind(
     "XF86AudioRaiseVolume",

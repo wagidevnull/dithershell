@@ -6,12 +6,18 @@ through it. Hiding it lets the layer fade dither it out.
 
     osd-popup [volume|mic|brightness]    (scripts/osd starts it if it isn't running)
 
+Text kinds (an icon and a line, no level): "caps" (caps lock on or off, from a key
+release bind), "layout" (the keyboard layout, from scripts/kblayout, only with more
+than one) and the audio output, which the popup watches itself (pactl subscribe):
+a new default output shows its name, but not at login and not on volume changes.
+
 For volume and mic, scripts/osd hands over the change itself ("volume up 10 100",
 "volume down 10", "volume mute", "mic mute"): the popup shows the new level at once
 from what it last read, and makes the change in a thread, where a held key's repeats
 are added up into one wpctl call. wpctl takes ~70 ms a call, so doing it per key
 press, in order, left the popup well behind the key.
 """
+import json
 import os
 import re
 import subprocess
@@ -85,6 +91,46 @@ def audio_state(kind, level, muted):
     return icon, level, muted
 
 
+def main_keyboard():
+    try:
+        kbs = json.loads(subprocess.run(["hyprctl", "devices", "-j"], capture_output=True,
+                                        text=True).stdout or "{}").get("keyboards", [])
+    except ValueError:
+        return None
+    return next((k for k in kbs if k.get("main")), kbs[0] if kbs else None)
+
+
+def default_output():
+    """(name, description) of the default audio output, or (None, None)."""
+    try:
+        name = subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True,
+                              timeout=2).stdout.strip()
+        sinks = json.loads(subprocess.run(["pactl", "-f", "json", "list", "sinks"], capture_output=True,
+                                          text=True, timeout=2).stdout or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None, None
+    desc = next((s.get("description") for s in sinks if s.get("name") == name), None)
+    return name or None, desc or name or None
+
+
+def read_text(kind):
+    """(icon, None, text) for the text kinds, or None when there's nothing to show."""
+    if kind == "caps":
+        kb = main_keyboard()
+        if not kb:
+            return None
+        return "󰪛", None, "caps lock on" if kb.get("capsLock") else "caps lock off"
+    if kind == "layout":
+        kb = main_keyboard()
+        if not kb or len([l for l in kb.get("layout", "").split(",") if l.strip()]) < 2:
+            return None
+        return "󰌌", None, kb.get("active_keymap") or kb.get("layout", "")
+    if kind == "output":
+        _name, desc = default_output()
+        return ("󰓃", None, desc) if desc else None
+    return None
+
+
 def read(kind):
     """(icon, level 0-1+, muted) for volume, mic or brightness."""
     if kind in ("volume", "mic"):
@@ -116,6 +162,7 @@ class Osd(Gtk.Window):
         self.lock = threading.Lock()
         self.busy = False
         threading.Thread(target=self.prime, daemon=True).start()
+        threading.Thread(target=self.watch_output, daemon=True).start()
 
         if os.path.exists(FIFO) and not stat_is_fifo(FIFO):
             os.remove(FIFO)
@@ -203,7 +250,32 @@ class Osd(Gtk.Window):
             state = read(kind)
             GLib.idle_add(lambda k=kind, st=state: self.known.setdefault(k, (st[1], st[2])) and False)
 
+    def watch_output(self):
+        """Show the new default audio output when it changes (not the one at start)."""
+        last, _ = default_output()
+        try:
+            proc = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True)
+        except OSError:
+            return
+        for line in proc.stdout:
+            if "on server" not in line:   # sink/source events are volume and the like
+                continue
+            name, desc = default_output()
+            if name and name != last:
+                last = name
+                GLib.idle_add(lambda d=desc: self.show_state(("󰓃", None, d)) and False)
+
+    def show_text_kind(self, kind):
+        def work():
+            state = read_text(kind)
+            if state:
+                GLib.idle_add(lambda: self.show_state(state) and False)
+        threading.Thread(target=work, daemon=True).start()
+
     def show_kind(self, kind):
+        if kind in ("caps", "layout", "output"):
+            self.show_text_kind(kind)
+            return
         if kind not in ("volume", "mic", "brightness"):
             return
         state = read(kind)
@@ -241,6 +313,18 @@ class Osd(Gtk.Window):
         ext = cr.text_extents(icon)
         cr.move_to(16 - ext.x_bearing, H / 2 - ext.y_bearing - ext.height / 2)
         cr.show_text(icon)
+
+        if level is None:   # a text kind: the line after the icon, shortened to fit
+            text = muted or ""
+            cr.set_font_size(15)
+            room = W - 56 - 16
+            if cr.text_extents(text).x_advance > room:
+                while text and cr.text_extents(text + "…").x_advance > room:
+                    text = text[:-1]
+                text = text.rstrip() + "…"
+            cr.move_to(56, H / 2 + 5)
+            cr.show_text(text)
+            return True
 
         pct = "%d%%" % round(level * 100)
         cr.set_font_size(15)
