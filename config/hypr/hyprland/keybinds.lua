@@ -175,7 +175,7 @@ create_bind(vars.kbAudioSettings, hl.dsp.exec_cmd(vars.audioSettings))
 
 -- Utilities
 create_bind(vars.kbScreenshot, hl.dsp.exec_cmd("dithershell-screenshot"), locked)
-create_bind(vars.kbScreenshotFreeze, hl.dsp.exec_cmd("dithershell-screenshot region"))
+create_bind(vars.kbScreenshotFreeze, hl.dsp.exec_cmd("dithershell-screenshot freeze"))
 create_bind(vars.kbScreenshotRegion, hl.dsp.exec_cmd("dithershell-screenshot region"))
 create_bind(vars.kbRecord, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/record"))
 create_bind(vars.kbRecordSound, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/record -s"))
@@ -289,7 +289,8 @@ local help = {
     { "todo",                         vars.kbTodoWs },
     "screen",
     { "screenshot",                   vars.kbScreenshot },
-    { "region screenshot",            { vars.kbScreenshotFreeze, vars.kbScreenshotRegion } },
+    { "region or window screenshot",  vars.kbScreenshotRegion },
+    { "the same, screen frozen",      vars.kbScreenshotFreeze },
     { "record",                       vars.kbRecord },
     { "record with sound",            vars.kbRecordSound },
     { "record region",                vars.kbRecordRegion },

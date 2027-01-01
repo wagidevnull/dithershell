@@ -1,7 +1,8 @@
 #!/bin/sh
 # Screenshot: save to ~/Pictures/Screenshots, copy to clipboard, notify.
 #   dithershell-screenshot          whole screen
-#   dithershell-screenshot region   drag a box with slurp (Esc cancels)
+#   dithershell-screenshot region   drag a box with slurp, or click a window (Esc cancels)
+#   dithershell-screenshot freeze   the same, with the screen frozen while you pick
 #   dithershell-screenshot edit F   open F in satty to draw on it
 # Clicking the notification opens the screenshot in satty (when it's installed).
 # In satty, Enter saves over the screenshot and copies it; Esc closes without saving.
@@ -15,10 +16,42 @@ if [ "$1" = edit ] && [ -n "$2" ]; then
     exit
 fi
 
+# windows: "X,Y WxH" for each window on screen (each monitor's workspace, and an open
+# special workspace), so slurp can snap a click to one
+windows() {
+    hyprctl -j monitors 2>/dev/null > "${tmp:?}.mon"
+    hyprctl -j clients 2>/dev/null | python3 -c '
+import json, sys
+mons = json.load(open(sys.argv[1]))
+shown = {m["activeWorkspace"]["id"] for m in mons} | {m["specialWorkspace"]["id"] for m in mons if m.get("specialWorkspace", {}).get("id")}
+for c in json.load(sys.stdin):
+    if c.get("mapped", True) and not c.get("hidden") and c["workspace"]["id"] in shown:
+        (x, y), (w, h) = c["at"], c["size"]
+        print("%d,%d %dx%d" % (x, y, w, h))' "$tmp.mon" 2>/dev/null
+    rm -f "$tmp.mon"
+}
+
+# freeze: hold the screen still (hyprpicker's frozen picture, no lens) until the end
+freeze() {
+    command -v hyprpicker >/dev/null 2>&1 || return 0
+    hyprpicker -r -z -d -q >/dev/null 2>&1 &
+    frozen=$!
+    # wait for its layer (1 s at most), so slurp goes over it
+    i=0
+    while [ $i -lt 20 ] && ! hyprctl layers 2>/dev/null | grep -q 'namespace: hyprpicker'; do sleep 0.05; i=$((i + 1)); done
+}
+unfreeze() { [ -n "$frozen" ] && kill "$frozen" 2>/dev/null; frozen=; }
+
 f="$dir/$(date +%Y-%m-%d_%H-%M-%S).png"
-if [ "$1" = region ]; then
-    geom=$(slurp) || exit 0
+if [ "$1" = region ] || [ "$1" = freeze ]; then
+    tmp=$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/dithershell-shot.XXXXXX")
+    frozen=
+    trap 'unfreeze' EXIT
+    trap 'unfreeze; exit 1' INT TERM HUP
+    [ "$1" = freeze ] && freeze
+    geom=$(windows | slurp) || exit 0
     grim -g "$geom" "$f" || exit 1
+    unfreeze
 else
     grim "$f" || exit 1
 fi
