@@ -77,8 +77,10 @@ return {
     kbPrevWsGroup              = "CTRL + SUPER + mouse_up",
 
     -- Window Group
-    kbWindowCycleNext          = "ALT + TAB",
-    kbWindowCyclePrev          = "SHIFT + ALT + TAB",
+    -- unset: Alt+Tab opens the window switcher (kbSwitcher). Set these to other keys
+    -- to also cycle focus without it.
+    kbWindowCycleNext          = nil,
+    kbWindowCyclePrev          = nil,
     kbWindowGroupCycleNext     = "CTRL + ALT + TAB",
     kbWindowGroupCyclePrev     = "CTRL + SHIFT + ALT + TAB",
     kbUngroup                  = "SUPER + U",

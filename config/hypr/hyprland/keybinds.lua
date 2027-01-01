@@ -344,7 +344,7 @@ do
     for _, row in ipairs(help) do
         if type(row) == "string" then
             lines[#lines + 1] = "<b>" .. row .. "</b>"
-        elseif row[2] then
+        elseif row[2] and #flatten_keybinds(row[2]) > 0 then   -- rows for unset keys are left out
             lines[#lines + 1] = esc(string.format("  %-30s %s", row[1], pretty(row[2])))
         end
     end
