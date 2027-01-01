@@ -114,7 +114,7 @@ shows it again.
 | Super+N | notifications (the list of ones you've had) |
 | Super+Shift+N | sticky note, in front of everything (again or Esc sends it back) |
 | Print, Super+Shift+S | screenshot; region or window with the screen frozen (click a window or drag a box; click the notification to draw on it) |
-| Ctrl+Alt+Delete | session menu |
+| Ctrl+Alt+Delete | session menu (log out, restart and shut down say if an update, a download or a recording is still going) |
 | Super+Shift+E | log out (asks first) |
 | Super+/ | all keybinds |
 

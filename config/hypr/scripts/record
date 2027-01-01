@@ -4,7 +4,13 @@
 #   record -s     with desktop sound
 #   record -r     drag a region with slurp
 #   record waybar JSON for the bar's custom/record module: "● REC m:ss" while recording
+#   record status "recording" or "off"
 bar() { (sleep "${1:-0}"; pkill -u $(id -u) -RTMIN+9 -x waybar) >/dev/null 2>&1 & }
+
+if [ "$1" = status ]; then
+    pgrep -u $(id -u) -f '^gpu-screen-recorder ' >/dev/null && echo recording || echo off
+    exit 0
+fi
 
 if [ "$1" = waybar ]; then
     pid=$(pgrep -u $(id -u) -o -f '^gpu-screen-recorder ') || { printf '{"text": ""}\n'; exit 0; }

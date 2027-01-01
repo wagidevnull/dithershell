@@ -4,6 +4,9 @@
 # so a stray Enter or click never logs out or powers off.
 # session-menu ACTION (lock, sleep, "log out", restart, "shut down") skips straight to
 # the "really?" question (Super+Shift+E: log out).
+# Before log out, restart and shut down, the question also says if something is still
+# going: a package manager (or pacman's lock), a download, a screen recording. It only
+# warns; "yes" still goes ahead.
 # Colours (@bg/@fg) come from ~/.config/rofi/config.rasi (written by look.lua).
 
 dim='
@@ -33,7 +36,26 @@ else
 fi
 [ -n "$choice" ] || exit 0
 
-sure=$(printf 'cancel\nyes, %s\n' "$choice" | menu "$choice" 2 "Really $choice?") || exit 0
+# still_going: one line per thing that a log out or power off would cut short
+still_going() {
+    pm=$(pgrep -l -x 'pacman|paru|yay|makepkg' | awk 'NR == 1 { print $2 }')   # one pgrep: they're slow
+    if [ -n "$pm" ]; then
+        echo "$pm is still running"
+    elif [ -e /var/lib/pacman/db.lck ]; then
+        echo "pacman's lock file is there (maybe left from an update that stopped)"
+    fi
+    dl=$(xdg-user-dir DOWNLOAD 2>/dev/null); [ -d "$dl" ] || dl="$HOME/Downloads"
+    [ -n "$(find "$dl" -maxdepth 2 -type f \( -name '*.part' -o -name '*.crdownload' -o -name '*.download' \) \
+        -mmin -10 2>/dev/null | head -n1)" ] && echo "a download isn't finished"
+    [ "$("$HOME/.config/hypr/scripts/record" status 2>/dev/null)" = recording ] && echo "a screen recording is going"
+}
+question="Really $choice?"
+case "$choice" in
+    "log out"|restart|"shut down")
+        going=$(still_going)
+        [ -n "$going" ] && question=$(printf '%s\n\nStill going:\n%s' "$question" "$(printf '%s\n' "$going" | sed 's/^/- /')") ;;
+esac
+sure=$(printf 'cancel\nyes, %s\n' "$choice" | menu "$choice" 2 "$question") || exit 0
 [ "$sure" = "yes, $choice" ] || exit 0
 
 case "$choice" in
