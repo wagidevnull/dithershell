@@ -225,8 +225,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false,
         "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
     },
-    "modules-right": ]] .. (bar_side and '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "custom/battery", "clock"]'
-                                      or '["custom/record", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "memory", "custom/battery", ' .. kernel_mod .. '"clock"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/record", "privacy", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "custom/battery", "clock"]'
+                                      or '["custom/record", "privacy", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "memory", "custom/battery", ' .. kernel_mod .. '"clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}{icon}",
         "format-icons": { ]] .. ws_format_icons .. [[ },
@@ -253,6 +253,17 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "signal": 9,
         "interval": 30,
         "on-click": "]] .. home .. [[/.config/hypr/scripts/caffeine toggle"
+    },
+    "privacy": {
+        "icon-size": 14,
+        "icon-spacing": 4,
+        "transition-duration": 0,
+        "modules": [
+            { "type": "screenshare", "tooltip": true, "tooltip-icon-size": 16 },
+            { "type": "audio-in", "tooltip": true, "tooltip-icon-size": 16 }
+        ],
+        "ignore-monitor": true,
+        "ignore": [ { "type": "audio-in", "name": "cava" } ]
     },
     "custom/record": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/record waybar",
@@ -435,6 +446,9 @@ window#waybar.empty #window { padding: 0; }
 #custom-netspeed.idle { opacity: 0.6; }
 #custom-btbattery.low { background: @red@; color: @bg@; }
 #custom-record { background: @red@; color: @bg@; margin: 0 6px; padding: 0 6px; }
+/* the mic or screen in use (waybar's privacy module): like the recording block */
+#privacy { background: @red@; margin: 0 6px; padding: 0 6px; }
+#privacy-item, #privacy-item.screenshare, #privacy-item.audio-in { color: @bg@; padding: 0 2px; }
 #custom-wifi, #custom-bluetooth { padding: 0 4px; margin: 0 4px; font-family: "Terminess Nerd Font"; font-size: 18px; }
 #custom-wifi.offline, #custom-bluetooth.off { opacity: 0.4; }
 #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { padding: 0 4px; margin: 0 4px; color: @yellow@;
@@ -465,6 +479,7 @@ menu menuitem:hover { background: @fg@; color: @bg@; }
 #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power, #custom-wifi, #custom-bluetooth { min-width: 39px; padding: 4px 5px 4px 0; margin: 2px 0; }
 #custom-battery { font-size: 12px; }
 #custom-record { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 11px; }
+#privacy { min-width: 44px; padding: 4px 0; margin: 2px 0; }
 #custom-notifications, #custom-updates, #custom-timer, #custom-btbattery, #custom-netspeed, #custom-kblayout { min-width: 44px; padding: 4px 0; margin: 2px 0; font-size: 12px; }
 #tray { margin: 8px 0; }
 #custom-battery, #clock { padding: 2px 0; margin: 6px 0; }

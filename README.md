@@ -51,6 +51,8 @@ shows it again.
   click it to update in a terminal.
 - Network speed can go on the bar (settings > bar). With more than one keyboard
   layout set up, the bar shows the current one; click it to switch.
+- A mic or screen-share icon shows on the bar while an app uses them (the visualizer
+  doesn't count).
 - Super+V opens the clipboard history: type to search, Enter copies, Delete removes
   one. Images show as small dithered previews (or plain ones: settings > effects).
 - Sounds (settings > effects, off at first): quiet 8-bit blips for volume, new
