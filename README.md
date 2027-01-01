@@ -154,6 +154,21 @@ The wallpaper page in settings can also change the wallpaper on a timer (slidesh
 going through the folder (`~/Pictures/Wallpapers` unless you pick another) in a
 shuffled order.
 
+## Saved setups
+
+Keep the look you have under a name and switch back to it later: theme, bar,
+wallpaper, widgets, snow and the other effects. Settings > about, `/setup NAME` in the
+launcher, or:
+
+```sh
+dithershell-setup save winter
+dithershell-setup load winter     # what you had is saved as "previous"
+dithershell-setup list
+```
+
+Notes, location, monitors and toggles aren't part of a setup. If you updated from an
+older dithershell, run `./install.sh` again to get the `dithershell-setup` command.
+
 ## Hooks
 
 Your own scripts can run when something happens. Put an executable file named after the

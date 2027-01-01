@@ -20,6 +20,7 @@
 #   /session     log out, restart, shut down
 #   /game        game mode on or off (no animations, frames or gaps)
 #   /tour        the first-login look around
+#   /setup NAME  load a saved setup; /setup save NAME saves what you have (dithershell-setup)
 #   =EXPR        calculator (scripts/calc), e.g. =12*7
 # Anything else does nothing.
 scripts="$HOME/.config/hypr/scripts"
@@ -48,5 +49,13 @@ case "$cmd" in
     /session) later "$scripts/session-menu" ;;
     /game) setsid -f "$scripts/gamemode" toggle >/dev/null 2>&1 ;;
     /tour) later "$scripts/tour" ;;
+    "/setup "*)
+        # says how it went in a notification (a missing wallpaper, a bad name...)
+        set -- ${cmd#/setup }
+        command -v dithershell-setup >/dev/null || { notify-send -a Settings "Setups" "run install.sh again to get dithershell-setup"; exit 0; }
+        if [ "$1" = save ] && [ $# -eq 2 ]; then what=$(dithershell-setup save "$2" 2>&1)
+        elif [ $# -eq 1 ]; then what=$(dithershell-setup load "$1" 2>&1)
+        else what="/setup NAME, or /setup save NAME"; fi
+        notify-send -a Settings "Setups" "$what" ;;
     =*) setsid -f "$scripts/calc" "$cmd" >/dev/null 2>&1 ;;
 esac

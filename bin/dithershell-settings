@@ -827,6 +827,13 @@ class Settings(Gtk.ApplicationWindow):
         self.about_repo = repo
         self.item_row(page, "tour", "a quick look around, the one shown at the first login",
                       [("show", lambda: launch(SCRIPTS + "/tour"))])
+        self.sub_heading(page, "saved setups")
+        self.entry_row(page, "save as", "theme, bar, wallpaper, widgets and effects, under a name. "
+                       "Also /setup save NAME in the launcher.", "", self.save_setup)
+        self.setups_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        page.append(self.setups_box)
+        self.fill_setups()
+        self.sub_heading(page, "this computer")
         self.about_theme = self.item_row(page, "theme", self.theme_name or "")
         try:
             hypr = json.loads(run("hyprctl", "version", "-j") or "{}")
@@ -846,6 +853,37 @@ class Settings(Gtk.ApplicationWindow):
                       [("open", lambda: launch("xdg-open", REPO_URL))])
         self.item_row(page, "licence", "MIT", [("read", lambda: launch("xdg-open", REPO_URL + "/blob/main/LICENSE"))])
         self.item_row(page, "bar design", "oxwm", [("open", lambda: launch("xdg-open", "https://github.com/tonybanters/oxwm"))])
+
+    # -- saved setups (bin/dithershell-setup) -----------------------------------
+    SETUP = os.path.join(os.path.dirname(os.path.realpath(__file__)), "dithershell-setup")   # beside this
+
+    def fill_setups(self):
+        self.clear(self.setups_box)
+        out = run(self.SETUP, "list") or ""
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) != 3:
+                continue
+            name, theme, when = parts
+            note = "%s, %s" % (theme, when) + ("  (before the last load)" if name == "previous" else "")
+            self.item_row(self.setups_box, name, note,
+                          [("load", lambda n=name: self.setup_cmd("load", n)),
+                           ("delete", lambda n=name: self.setup_cmd("delete", n))])
+
+    def save_setup(self, text):
+        name = text.strip()
+        if name:
+            self.setup_cmd("save", name)
+
+    def setup_cmd(self, cmd, name):
+        def work():
+            r = subprocess.run([self.SETUP, cmd, name], capture_output=True, text=True,
+                               stdin=subprocess.DEVNULL)
+            msg = (r.stdout + r.stderr).strip()
+            if r.returncode or cmd == "load":   # load: say if the wallpaper had gone, and so on
+                subprocess.run(["notify-send", "-a", "Settings", "Setups", msg], capture_output=True)
+            GLib.idle_add(lambda: self.fill_setups() and False)
+        threading.Thread(target=work, daemon=True).start()
 
     def load_about_art(self):
         """The sunset in this theme's two colours (made once per theme, with ImageMagick)."""
