@@ -1,0 +1,48 @@
+#!/bin/sh
+# Game mode: the look gets out of the way for games. Animations, the window frames
+# (shadow and glow) and the gaps go, tearing is allowed (the rules' `game` tag asks for
+# it), snow stops and the widgets' visualizers pause. Off puts it all back.
+#   gamemode          toggle
+#   gamemode on|off
+#   gamemode status   prints on/off
+#   gamemode waybar   JSON for the bar's custom/game module (empty = hidden)
+# The flag is $XDG_RUNTIME_DIR/dithershell-game, so it ends at logout. look.lua reads it
+# on every reload (a reload would drop options set at runtime), so on and off are just
+# the flag and a reload. Snow and the visualizers check it themselves, as they do the
+# battery saver's, so the two can be on together without undoing each other.
+flag="${XDG_RUNTIME_DIR:-/tmp}/dithershell-game"
+scripts="$HOME/.config/hypr/scripts"
+
+on() {
+    [ -e "$flag" ] && return 0
+    : > "$flag"
+    pkill -u "$(id -u)" -x hyprsnow
+    hyprctl reload >/dev/null 2>&1
+    pkill -u "$(id -u)" -RTMIN+9 -x waybar
+    notify-send -a dithershell "Game mode on" "no animations, frames or gaps; snow and the visualizer paused" 2>/dev/null
+    [ -x "$scripts/hook" ] && "$scripts/hook" gamemode on
+}
+
+off() {
+    [ -e "$flag" ] || return 0
+    rm -f "$flag"
+    # the reload brings the look back, and look.lua starts snow again when it's on
+    hyprctl reload >/dev/null 2>&1
+    pkill -u "$(id -u)" -RTMIN+9 -x waybar
+    notify-send -a dithershell "Game mode off" "everything's back" 2>/dev/null
+    [ -x "$scripts/hook" ] && "$scripts/hook" gamemode off
+}
+
+case "${1:-toggle}" in
+    on) on ;;
+    off) off ;;
+    status) [ -e "$flag" ] && echo on || echo off ;;
+    waybar)
+        if [ -e "$flag" ]; then
+            printf '{"text": "󰊗", "class": "on", "tooltip": "Game mode (click to turn off)"}\n'
+        else
+            printf '{"text": ""}\n'
+        fi ;;
+    toggle) if [ -e "$flag" ]; then off; else on; fi ;;
+    *) sed -n '5,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

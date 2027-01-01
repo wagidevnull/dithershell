@@ -35,6 +35,7 @@ off() {
     snow=$(sed -n 's/^snow=//p' "$flag"); dither=$(sed -n 's/^dither=//p' "$flag")
     profile=$(sed -n 's/^profile=//p' "$flag")
     rm -f "$flag"
+    # snow start itself waits while game mode is on
     [ "$snow" = yes ] && "$scripts/snow" start
     [ "$dither" = on ] && "$bin/dithershell-dither" on >/dev/null 2>&1
     case "$profile" in balanced|performance) powerprofilesctl set "$profile" 2>/dev/null ;; esac

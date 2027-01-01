@@ -510,6 +510,10 @@ class Settings(Gtk.ApplicationWindow):
                         run(SCRIPTS + "/caffeine", "status") == "on", self.on_caffeine)
         self.switch_row(page, "do not disturb", "hide notification popups",
                         run(SCRIPTS + "/dnd", "status") == "on", self.on_dnd)
+        self.switch_row(page, "game mode", "no animations, window frames or gaps; snow and the visualizer pause",
+                        run(SCRIPTS + "/gamemode", "status") == "on",
+                        lambda sw, st: self.switch_command(sw, [SCRIPTS + "/gamemode", "on" if st else "off"],
+                                                           [SCRIPTS + "/gamemode", "status"]))
         profiles = (run(SCRIPTS + "/powerprofile", "list") or "").split()
         if profiles:
             cur = run(SCRIPTS + "/powerprofile", "get")

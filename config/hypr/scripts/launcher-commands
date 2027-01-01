@@ -18,6 +18,7 @@
 #   /record      start or stop a screen recording (/record sound: with audio)
 #   /lock        lock the screen
 #   /session     log out, restart, shut down
+#   /game        game mode on or off (no animations, frames or gaps)
 #   /tour        the first-login look around
 #   =EXPR        calculator (scripts/calc), e.g. =12*7
 # Anything else does nothing.
@@ -45,6 +46,7 @@ case "$cmd" in
     "/record sound") later "$scripts/record -s" ;;
     /lock) later 'loginctl lock-session' ;;
     /session) later "$scripts/session-menu" ;;
+    /game) setsid -f "$scripts/gamemode" toggle >/dev/null 2>&1 ;;
     /tour) later "$scripts/tour" ;;
     =*) setsid -f "$scripts/calc" "$cmd" >/dev/null 2>&1 ;;
 esac

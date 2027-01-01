@@ -225,8 +225,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "tooltip": false,
         "on-click": "]] .. home .. [[/.local/bin/dithershell-settings"
     },
-    "modules-right": ]] .. (bar_side and '["custom/record", "privacy", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "custom/battery", "clock"]'
-                                      or '["custom/record", "privacy", "custom/timer", "custom/notifications", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "memory", "custom/battery", ' .. kernel_mod .. '"clock"]') .. [[,
+    "modules-right": ]] .. (bar_side and '["custom/record", "privacy", "custom/timer", "custom/notifications", "custom/game", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "custom/battery", "clock"]'
+                                      or '["custom/record", "privacy", "custom/timer", "custom/notifications", "custom/game", "custom/caffeine", "custom/dnd", "custom/nightlight", "custom/power", "custom/updates", "custom/kblayout", ' .. net_mod .. '"custom/wifi", "custom/bluetooth", "tray", "custom/btbattery", "memory", "custom/battery", ' .. kernel_mod .. '"clock"]') .. [[,
     "hyprland/workspaces": {
         "format": "{name}{icon}",
         "format-icons": { ]] .. ws_format_icons .. [[ },
@@ -245,6 +245,14 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "rotate": ]] .. title_rotate .. [[,
         "max-length": ]] .. (bar_side and 40 or 90) .. [[,
         "separate-outputs": true
+    },
+    "custom/game": {
+        "exec": "]] .. home .. [[/.config/hypr/scripts/gamemode waybar",
+        "return-type": "json",
+        "align": 0.5,
+        "signal": 9,
+        "interval": "once",
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/gamemode off"
     },
     "custom/caffeine": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/caffeine waybar",
@@ -451,7 +459,7 @@ window#waybar.empty #window { padding: 0; }
 #privacy-item, #privacy-item.screenshare, #privacy-item.audio-in { color: @bg@; padding: 0 2px; }
 #custom-wifi, #custom-bluetooth { padding: 0 4px; margin: 0 4px; font-family: "Terminess Nerd Font"; font-size: 18px; }
 #custom-wifi.offline, #custom-bluetooth.off { opacity: 0.4; }
-#custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { padding: 0 4px; margin: 0 4px; color: @yellow@;
+#custom-game, #custom-caffeine, #custom-dnd, #custom-nightlight, #custom-power { padding: 0 4px; margin: 0 4px; color: @yellow@;
     /* full-size Nerd Font icons (the Mono variant squeezes them into one cell), sized like the 16 px tray icons */
     font-family: "Terminess Nerd Font"; font-size: 18px; }
 #tray { margin: 0 8px; }
@@ -853,3 +861,22 @@ local function bar_after_hotplug()
 end
 hl.on("monitor.added", bar_after_hotplug)
 hl.on("monitor.removed", bar_after_hotplug)
+
+----------------------------------------------------------------------------
+-- Game mode (scripts/gamemode): while its flag is there, no animations, frames or
+-- gaps, and tearing is allowed (for the rules' `game` tag). Last, so it wins; turning it
+-- off is a reload without the flag.
+----------------------------------------------------------------------------
+do
+    local gf = io.open((os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/dithershell-game", "r")
+    if gf then
+        gf:close()
+        hl.config({
+            animations = { enabled = false },
+            general = { gaps_in = 0, gaps_out = 0, gaps_workspaces = 0, border_size = 0, allow_tearing = true },
+            decoration = { shadow = { enabled = false }, glow = { enabled = false } },
+        })
+        hl.workspace_rule({ workspace = "w[tv1]s[false]", gaps_out = 0 })
+        hl.workspace_rule({ workspace = "f[1]s[false]", gaps_out = 0 })
+    end
+end

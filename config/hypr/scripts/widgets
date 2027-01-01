@@ -32,6 +32,7 @@ LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-widg
 # the widgets set to show on the lock screen, as PNGs + index.json (dithershell-lock)
 LOCKSHOTS = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-lock-widgets")
 SAVER = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "dithershell", "saver")
+GAME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dithershell-game")   # scripts/gamemode
 
 if sys.argv[1:] in (["reload"], ["edit"], ["note"]):
     sig = {"reload": signal.SIGUSR1, "edit": signal.SIGUSR2, "note": signal.SIGRTMIN + 3}[sys.argv[1]]
@@ -1706,8 +1707,9 @@ class App:
             return None
 
     def watch_theme(self):
-        # the battery saver (scripts/battery-saver): visualizers pause while it's on
-        saving = os.path.exists(SAVER)
+        # the battery saver (scripts/battery-saver) and game mode (scripts/gamemode):
+        # visualizers pause while either is on
+        saving = os.path.exists(SAVER) or os.path.exists(GAME)
         if saving != getattr(self, "saving", False):
             self.saving = saving
             for w in self.widgets:

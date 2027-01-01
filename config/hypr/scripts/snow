@@ -43,6 +43,8 @@ start() {
     [ -f "$setting" ] || { pgrep -u "$(id -u)" -x hyprsnow >/dev/null && stop; return 0; }
     # not while the battery saver is on (scripts/battery-saver starts it again after)
     [ -e "${XDG_STATE_HOME:-$HOME/.local/state}/dithershell/saver" ] && return 0
+    # nor in game mode (scripts/gamemode; its reload starts it again after)
+    [ -e "${XDG_RUNTIME_DIR:-/tmp}/dithershell-game" ] && return 0
     bin=$(find_snow) || return 1
     a=$(args)
     # already snowing as set: leave it
