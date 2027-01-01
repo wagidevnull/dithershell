@@ -848,13 +848,15 @@ local idle_changed = write(home .. "/.config/hypr/hypridle.conf",
 general {
     lock_cmd = pidof hyprlock || ]] .. home .. [[/.local/bin/dithershell-lock
     before_sleep_cmd = loginctl lock-session
-    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = "on" })'
+    after_sleep_cmd = pkill -USR2 -x hyprlock; hyprctl dispatch 'hl.dsp.dpms({ action = "on" })'; sleep 1; pkill -USR2 -x hyprlock
 }
 ]] .. listener(dim_m, "dim the screen", scripts .. "/idle-dim", scripts .. "/idle-dim undo")
    .. listener(lock_m, "lock", "loginctl lock-session")
    .. listener(off_m, "screen off", [[hyprctl dispatch 'hl.dsp.dpms({ action = "off" })']],
                 [[hyprctl dispatch 'hl.dsp.dpms({ action = "on" })']])
    .. listener(sleep_m, "sleep", "systemctl suspend"))
+-- after_sleep_cmd: SIGUSR2 makes hyprlock refresh its labels at once, so the clock
+-- shows the time on waking instead of catching up a second or two later.
 -- hypridle reads its config once: restart it (through Hyprland, so it can be stopped
 -- later; things started from here can't be) when it's running and the times changed
 if idle_changed then
