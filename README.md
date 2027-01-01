@@ -58,7 +58,8 @@ shows it again.
   Noisy apps can be muted there too: their notifications still show, without the blip.
 - On a laptop, the battery saver (settings > effects) turns snow, the visualizer and
   the dither fades off below 20% and switches to power saver, then puts it all back
-  when you plug in.
+  when you plug in. Warnings come at 10%, 5% and 2% whether it's on or not, and show
+  through do not disturb.
 - Snow (settings > effects) falls over the desktop and piles up on your windows, in
   the theme's colour or white. It's [hyprsnow](https://github.com/spinualexandru/hyprsnow),
   which `install.sh` offers to build (or `cargo install hyprsnow --root ~/.local`).

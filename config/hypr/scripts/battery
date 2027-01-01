@@ -7,6 +7,10 @@
 # Plugging the charger in (even when the battery is already full) opens scripts/battery-popup (the tooltip on its own for a
 # few seconds), unless DS_BATTERY_POPUP is set (the popup runs this script too).
 # --short: bar text is just the sign and percent ("+62%"), for a bar on the left or right.
+# Low battery warnings while discharging: 10% (normal), 5% (critical) and 2% (critical,
+# stays until dismissed or charging). Each once per discharge, whether or not the
+# battery saver is on, and through do not disturb. With several bars, the state in
+# $XDG_RUNTIME_DIR (and a lock) keeps it to one warning.
 bat=${BATTERY:-$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1)}  # BATTERY=dir to test
 [ -n "$bat" ] || { printf '{"text": ""}\n'; exec sleep infinity; }
 
@@ -63,6 +67,40 @@ frame() { # frame <k>: the battery's middle line for animation step k
     printf '%s' "$row"
 }
 
+warned="${XDG_RUNTIME_DIR:-/tmp}/dithershell-battery-warned"   # "LEVEL NOTIFICATION-ID"
+
+warn() { # warn: the low battery warning for the current level, if not given yet
+    if [ "$status" != Discharging ]; then
+        [ -e "$warned" ] || return 0
+        # charging again: start over, and take down the one that stays
+        (
+            flock -n 9 || exit 0
+            read -r _ id 2>/dev/null < "$warned"
+            [ -n "$id" ] && makoctl dismiss -n "$id" >/dev/null 2>&1
+            rm -f "$warned"
+        ) 9>"$warned.lock"
+        return 0
+    fi
+    if [ "$cap" -le 2 ]; then lvl=2
+    elif [ "$cap" -le 5 ]; then lvl=5
+    elif [ "$cap" -le 10 ]; then lvl=10
+    else return 0
+    fi
+    (
+        flock -n 9 || exit 0
+        read -r given _ 2>/dev/null < "$warned"
+        [ -n "$given" ] && [ "$given" -le "$lvl" ] && exit 0   # this one, or a lower one, given
+        case $lvl in
+            10) id=$(notify-send -p -a Battery -u normal "Battery at $cap%" "plug in soon" 2>/dev/null) ;;
+            5) id=$(notify-send -p -a Battery -u critical -t 20000 "Battery at $cap%" "plug in now" 2>/dev/null) ;;
+            2) id=$(notify-send -p -a Battery -u critical -t 0 "Battery at $cap%" \
+                    "plug in now: the laptop will turn off soon" 2>/dev/null) ;;
+        esac
+        echo "$lvl $([ "$lvl" = 2 ] && echo "$id")" > "$warned"
+        "${0%/*}/sound" low
+    ) 9>"$warned.lock"
+}
+
 saver="${XDG_STATE_HOME:-$HOME/.local/state}/dithershell/saver"
 saver_off="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell/battery-saver-off"
 edge=$(printf '%*s' $W '' | tr ' ' '-')
@@ -79,6 +117,7 @@ while :; do
             "${0%/*}/sound" plug
         fi
         last=$status last_ac=$ac
+        [ -z "$DS_BATTERY_POPUP" ] && warn
         # battery saver (scripts/battery-saver): on below 20% unplugged, off once plugged in
         if [ -z "$DS_BATTERY_POPUP" ]; then
             if [ -e "$saver" ]; then

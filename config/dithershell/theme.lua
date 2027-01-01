@@ -238,7 +238,7 @@ function M.apply()
             -- a blip as one comes in, when sounds are on (scripts/sound, settings > effects)
             "on-notify=exec " .. os.getenv("HOME") .. "/.config/hypr/scripts/sound notify",
             "",
-            "[urgency=high]",
+            "[urgency=critical]",
             "border-color=" .. colors.red,
             "default-timeout=0",
             "",
@@ -248,11 +248,16 @@ function M.apply()
             '[app-name="Night light"]', "on-notify=none", "",
             '[app-name="Do not disturb"]', "on-notify=none", "",
             '[app-name="Notifications"]', "on-notify=none", "",
+            '[app-name="Battery"]', "on-notify=none", "",   -- scripts/battery plays its own
             table.concat(muted, "\n"),
             "# makoctl mode -t do-not-disturb (settings menu): hide popups",
             "[mode=do-not-disturb]",
             "invisible=1",
             "on-notify=none",
+            "",
+            "# low battery warnings (scripts/battery) show through do not disturb",
+            '[mode=do-not-disturb app-name="Battery"]',
+            "invisible=0",
             "",
         }, "\n")
         local f = io.open(path, "r")
