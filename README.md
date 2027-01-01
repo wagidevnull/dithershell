@@ -152,6 +152,30 @@ The wallpaper page in settings can also change the wallpaper on a timer (slidesh
 going through the folder (`~/Pictures/Wallpapers` unless you pick another) in a
 shuffled order.
 
+## Hooks
+
+Your own scripts can run when something happens. Put an executable file named after the
+event in `~/.config/dithershell/hooks/`, or several in `hooks/EVENT.d/`. They run in the
+background with 30 seconds at most, and their output goes to `~/.cache/dithershell/hooks.log`.
+
+| Event | Gets |
+|---|---|
+| `theme` | the theme's name |
+| `wallpaper` | the picked image |
+| `lock`, `unlock` | nothing |
+| `battery-low` | the percent (10, 5, 2) |
+| `charging`, `discharging` | the percent |
+| `gamemode` | `on` or `off` |
+| `startup` | nothing |
+
+For example, `~/.config/dithershell/hooks/unlock` (made executable) for a reminder
+after you come back:
+
+```sh
+#!/bin/sh
+notify-send "Welcome back" "$(date +%H:%M)"
+```
+
 ## Where things are
 
 - `config/hypr/hyprland/user.lua`: your own binds and overrides (copy

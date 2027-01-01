@@ -1,0 +1,45 @@
+#!/bin/sh
+# Run your own scripts when something happens in dithershell.
+#   hook EVENT [ARGS...]
+# Runs ~/.config/dithershell/hooks/EVENT (one executable file), and every executable
+# file in ~/.config/dithershell/hooks/EVENT.d/, with ARGS. Each runs in the background
+# with 30 seconds at most, and their output goes to ~/.cache/dithershell/hooks.log.
+# Only files you own run. Nothing is made for you: no hooks, no folder.
+# Events (and their ARGS):
+#   theme NAME         the theme changed            wallpaper FILE     a new wallpaper
+#   lock, unlock       the screen locked/unlocked   battery-low PCT    10%, 5% and 2%
+#   charging PCT       plugged in                   discharging PCT    unplugged
+#   gamemode on|off    game mode                    startup            after login
+# A failing or slow hook never holds up the shell.
+event=$1
+case "$event" in
+    theme|wallpaper|lock|unlock|battery-low|charging|discharging|gamemode|startup) ;;
+    ""|-h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "hook: unknown event: $event" >&2; exit 2 ;;
+esac
+shift
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell/hooks"
+[ -d "$dir" ] || exit 0   # the usual case: no hooks, done
+
+uid=$(id -u)
+log="${XDG_CACHE_HOME:-$HOME/.cache}/dithershell/hooks.log"
+run_one() {
+    f=$1; shift
+    [ -f "$f" ] && [ -x "$f" ] || return 0
+    [ "$(stat -c %u "$f" 2>/dev/null)" = "$uid" ] || return 0   # yours only
+    mkdir -p "${log%/*}"
+    # in the background, with a time limit, away from the caller's signals and output
+    setsid -f sh -c 'printf "%s %s %s\n" "$(date "+%F %T")" "$1" "$2" >> "$3"
+        shift 3; exec timeout 30 "$@"' sh "$event" "$f" "$log" "$f" "$@" >> "$log" 2>&1 < /dev/null
+}
+
+# keep the log short
+[ -f "$log" ] && [ "$(wc -c < "$log")" -gt 262144 ] && tail -n 400 "$log" > "$log.new" && mv -f "$log.new" "$log"
+
+run_one "$dir/$event" "$@"
+if [ -d "$dir/$event.d" ]; then
+    for f in "$dir/$event.d"/*; do
+        run_one "$f" "$@"
+    done
+fi
+exit 0

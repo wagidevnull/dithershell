@@ -150,6 +150,8 @@ def lock():
     # so the lock screen can say how many came in while away (scripts/lock-status)
     notes = os.path.expanduser("~/.config/hypr/scripts/notifications")
     subprocess.run([notes, "lockmark"], capture_output=True, timeout=5)
+    hook = os.path.expanduser("~/.config/hypr/scripts/hook")   # your own scripts, if any
+    subprocess.run([hook, "lock"], capture_output=True, timeout=5)
     proc = subprocess.Popen(["hyprlock", *lock_config()])
     subprocess.Popen([sound, "lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     set_props({a: dict({p: "0" for p in PROPS}, opaque="0") for a in saved})
@@ -160,6 +162,7 @@ def lock():
         pass
     if proc.returncode == 0:
         subprocess.Popen([sound, "unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([hook, "unlock"], capture_output=True, timeout=5)
     restore()
     return proc.returncode
 

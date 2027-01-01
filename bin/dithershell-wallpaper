@@ -161,8 +161,11 @@ apply() {
     src=$(readlink -f "$source_link") || return 1
     [ -f "$src" ] || return 1
     out=$(rendered "$src"); r=$?
+    before=$(readlink "$shown")
     show "$out"
     ws_refresh
+    # your hooks (scripts/hook), only when it really changed (apply runs on every reload)
+    [ "$before" != "$out" ] && "$HOME/.config/hypr/scripts/hook" wallpaper "$src"
     # the "wallpaper" theme's colours follow the picked wallpaper
     setsid -f "$HOME/.config/hypr/scripts/wallpaper-theme" >/dev/null 2>&1
     return $r

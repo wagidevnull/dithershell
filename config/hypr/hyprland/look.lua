@@ -31,6 +31,26 @@ end
 
 local header = "Written by ~/.config/hypr/hyprland/look.lua (theme: " .. T.name .. "). Edits are overwritten."
 
+-- your hooks (scripts/hook theme NAME): only when the theme really changed, since this runs
+-- on every reload. The first run just notes the theme.
+do
+    local state = (os.getenv("XDG_STATE_HOME") or (home .. "/.local/state")) .. "/dithershell/last-theme"
+    local f = io.open(state, "r")
+    local last = f and f:read("l")
+    if f then f:close() end
+    if last ~= T.name and T.name:match("^[%w._-]+$") then
+        os.execute("mkdir -p '" .. state:match("(.*)/") .. "'")
+        f = io.open(state, "w")
+        if f then
+            f:write(T.name, "\n")
+            f:close()
+        end
+        if last then
+            os.execute("setsid -f " .. home .. "/.config/hypr/scripts/hook theme " .. T.name .. " >/dev/null 2>&1")
+        end
+    end
+end
+
 ----------------------------------------------------------------------------
 -- Windows
 -- Each window gets a framed look, outside in: 6 px fg, 3 px bg, 2 px fg,

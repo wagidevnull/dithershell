@@ -68,6 +68,7 @@ frame() { # frame <k>: the battery's middle line for animation step k
 }
 
 warned="${XDG_RUNTIME_DIR:-/tmp}/dithershell-battery-warned"   # "LEVEL NOTIFICATION-ID"
+hooked="${XDG_RUNTIME_DIR:-/tmp}/dithershell-battery-hooked"   # the last charging/discharging hook
 
 warn() { # warn: the low battery warning for the current level, if not given yet
     if [ "$status" != Discharging ]; then
@@ -98,6 +99,7 @@ warn() { # warn: the low battery warning for the current level, if not given yet
         esac
         echo "$lvl $([ "$lvl" = 2 ] && echo "$id")" > "$warned"
         "${0%/*}/sound" low
+        "${0%/*}/hook" battery-low "$cap"
     ) 9>"$warned.lock"
 }
 
@@ -115,6 +117,18 @@ while :; do
             { { [ "$status" = Charging ] && [ "$last" != Charging ]; } || { [ "$ac" = 1 ] && [ "$last_ac" = 0 ]; }; }; then
             pgrep -u $(id -u) -f scripts/battery-popup >/dev/null || setsid -f "${0%/*}/battery-popup" >/dev/null 2>&1
             "${0%/*}/sound" plug
+        fi
+        # your hooks (scripts/hook): charging / discharging, once per change for all bars
+        if [ -z "$DS_BATTERY_POPUP" ] && [ -n "$last" ] && [ "$status" != "$last" ]; then
+            case "$status" in Charging|Discharging)
+                ev=$(echo "$status" | tr 'A-Z' 'a-z')
+                (
+                    flock -n 9 || exit 0
+                    [ "$(cat "$hooked" 2>/dev/null)" = "$ev" ] && exit 0
+                    echo "$ev" > "$hooked"
+                    "${0%/*}/hook" "$ev" "$cap"
+                ) 9>"$hooked.lock" ;;
+            esac
         fi
         last=$status last_ac=$ac
         [ -z "$DS_BATTERY_POPUP" ] && warn

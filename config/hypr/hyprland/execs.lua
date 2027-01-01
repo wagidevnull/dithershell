@@ -27,6 +27,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("[ -s ~/.config/dithershell/workspace-wallpapers ] && sleep 1 && ~/.config/hypr/scripts/workspace-wallpapers")
     hl.exec_cmd("~/.config/hypr/scripts/widgets")  -- desktop widgets, when any are on
     hl.exec_cmd("sleep 4 && ~/.config/hypr/scripts/tour first")  -- the look around, at the first login only
+    hl.exec_cmd("sleep 2 && ~/.config/hypr/scripts/hook startup")  -- your own scripts (hooks/startup), if any
 
     -- volume / brightness popup (hidden until a key changes one; scripts/osd)
     hl.exec_cmd("~/.config/hypr/scripts/osd-popup")
