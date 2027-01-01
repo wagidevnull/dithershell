@@ -1,34 +1,112 @@
 #!/bin/sh
-# Toggle screen recording with gpu-screen-recorder.
-#   record        whole screen
+# Screen recording and instant replay with gpu-screen-recorder.
+#   record        start or stop a recording of the whole screen (saved in ~/Videos/Recordings)
 #   record -s     with desktop sound
 #   record -r     drag a region with slurp
-#   record waybar JSON for the bar's custom/record module: "● REC m:ss" while recording
-#   record status "recording" or "off"
-bar() { (sleep "${1:-0}"; pkill -u $(id -u) -RTMIN+9 -x waybar) >/dev/null 2>&1 & }
+#   record replay             instant replay on or off: the last few seconds are kept in
+#                             memory, ready to save (settings > effects; off at first)
+#   record replay start|stop  the same, one way (start: only when switched on)
+#   record replay save [SECONDS]
+#                             save the replay (all of it, or the last SECONDS) in ~/Videos/Replays
+#   record waybar JSON for the bar's custom/record module: "● REC m:ss" while recording,
+#                 "REPLAY" while the replay runs
+#   record status "recording", "replay" or "off"
+# Setting: ~/.config/dithershell/replay ("SECONDS [sound]"; there = on at login).
+# Each run keeps its process id in $XDG_RUNTIME_DIR (dithershell-record.pid and
+# dithershell-replay.pid, with the replay's socket beside it), so one never stops the other.
+# The battery saver stops the replay and starts it again when you plug in.
+run="${XDG_RUNTIME_DIR:-/tmp}"
+rec_pid="$run/dithershell-record.pid"
+rp_pid="$run/dithershell-replay.pid"
+rp_sock="$run/dithershell-replay.sock"
+setting="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell/replay"
+bar() { (sleep "${1:-0}"; pkill -u "$(id -u)" -RTMIN+9 -x waybar) >/dev/null 2>&1 & }
+
+# alive PIDFILE: prints the pid if it's a gpu-screen-recorder that's still running
+alive() {
+    p=$(cat "$1" 2>/dev/null) || return 1
+    case "$p" in ''|*[!0-9]*) return 1 ;; esac
+    case "$(cat "/proc/$p/comm" 2>/dev/null)" in gpu-screen-reco*) echo "$p" ;; *) return 1 ;; esac
+}
+
+replay_on() {
+    [ -n "$(alive "$rp_pid")" ] && return 0
+    rm -f "$rp_sock"   # left over from one that didn't stop cleanly
+    secs=60 sound=""
+    if [ -f "$setting" ]; then
+        read -r s extra < "$setting"
+        case "$s" in 30|60|120|300) secs=$s ;; esac
+        [ "$extra" = sound ] && sound="-a default_output"
+    fi
+    dir="$HOME/Videos/Replays"; mkdir -p "$dir"
+    # in replay mode -o is the folder the saves go to
+    # shellcheck disable=SC2086
+    setsid -f sh -c 'echo $$ > "$1"; shift; exec "$@"' sh "$rp_pid" \
+        gpu-screen-recorder -w screen -f 60 $sound -c mp4 -r "$secs" -ipc "$rp_sock" -o "$dir" \
+        >/dev/null 2>&1 < /dev/null
+    bar 0.5
+}
+
+replay_off() {
+    p=$(alive "$rp_pid") && kill -INT "$p"
+    rm -f "$rp_pid" "$rp_sock"
+    bar 0.3
+}
 
 if [ "$1" = status ]; then
-    pgrep -u $(id -u) -f '^gpu-screen-recorder ' >/dev/null && echo recording || echo off
+    if [ -n "$(alive "$rec_pid")" ]; then echo recording
+    elif [ -n "$(alive "$rp_pid")" ]; then echo replay
+    else echo off; fi
     exit 0
 fi
 
 if [ "$1" = waybar ]; then
-    pid=$(pgrep -u $(id -u) -o -f '^gpu-screen-recorder ') || { printf '{"text": ""}\n'; exit 0; }
-    s=$(ps -o etimes= -p "$pid" | tr -d ' ')
-    printf '{"text": "● REC %d:%02d", "class": "on", "tooltip": "Recording (click to stop and save)"}\n' \
-        $((s / 60)) $((s % 60))
+    if pid=$(alive "$rec_pid"); then
+        s=$(ps -o etimes= -p "$pid" | tr -d ' ')
+        printf '{"text": "● REC %d:%02d", "class": "on", "tooltip": "Recording (click to stop and save)"}\n' \
+            $((s / 60)) $((s % 60))
+    elif alive "$rp_pid" >/dev/null; then
+        printf '{"text": "REPLAY", "class": "replay", "tooltip": "Instant replay: Ctrl+Alt+S saves it (click to save)"}\n'
+    else
+        printf '{"text": ""}\n'
+    fi
     exit 0
 fi
 
-if pgrep -u $(id -u) -f '^gpu-screen-recorder ' >/dev/null; then
-    pkill -u $(id -u) -INT -f '^gpu-screen-recorder '
+# the bar's click: stop a recording, or else save the replay
+if [ "$1" = click ]; then
+    if [ -z "$(alive "$rec_pid")" ] && [ -n "$(alive "$rp_pid")" ]; then set -- replay save; else set --; fi
+fi
+
+if [ "$1" = replay ]; then
+    case "$2" in
+        # start: only when switched on, and not while the battery saver is on
+        start) [ -f "$setting" ] && [ ! -e "${XDG_STATE_HOME:-$HOME/.local/state}/dithershell/saver" ] && replay_on ;;
+        stop) replay_off ;;
+        save)
+            p=$(alive "$rp_pid") || { notify-send -a Recorder "Instant replay is off" "switch it on in settings > effects"; exit 0; }
+            case "${3:-}" in ''|*[!0-9]*) n="" ;; *) n=$3 ;; esac
+            if command -v gsr-cli >/dev/null; then
+                # shellcheck disable=SC2086
+                out=$(timeout 20 gsr-cli -ipc "$rp_sock" save-replay $n 2>/dev/null)
+            else
+                kill -USR1 "$p"; out=""   # saves all of it
+            fi
+            notify-send -a Recorder "Replay saved" "${out:-~/Videos/Replays}" ;;
+        *) if [ -n "$(alive "$rp_pid")" ]; then replay_off; else replay_on; fi ;;
+    esac
+    exit 0
+fi
+
+if p=$(alive "$rec_pid"); then
+    kill -INT "$p"
+    rm -f "$rec_pid"
     bar 0.5
     notify-send -a Recorder "Recording saved" "~/Videos/Recordings"
     exit 0
 fi
 dir="$HOME/Videos/Recordings"; mkdir -p "$dir"
 out="$dir/$(date +%Y-%m-%d_%H-%M-%S).mp4"
-set -- "$@"
 target="-w screen" sound=""
 for a; do
     case "$a" in
@@ -38,5 +116,6 @@ for a; do
 done
 notify-send -a Recorder "Recording" "same key again, or the bar's REC, to stop"
 bar 0.5
+echo $$ > "$rec_pid"   # exec keeps this pid
 # shellcheck disable=SC2086
 exec gpu-screen-recorder $target -f 60 $sound -o "$out"

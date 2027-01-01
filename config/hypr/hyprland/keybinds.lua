@@ -180,6 +180,7 @@ create_bind(vars.kbScreenshotRegion, hl.dsp.exec_cmd("dithershell-screenshot reg
 create_bind(vars.kbRecord, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/record"))
 create_bind(vars.kbRecordSound, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/record -s"))
 create_bind(vars.kbRecordRegion, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/record -r"))
+create_bind(vars.kbReplaySave, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/record replay save"))
 create_bind(vars.kbColorPicker, hl.dsp.exec_cmd("hyprpicker -a"))
 
 -- popup showing the new level (scripts/osd)
@@ -297,6 +298,7 @@ local help = {
     { "record",                       vars.kbRecord },
     { "record with sound",            vars.kbRecordSound },
     { "record region",                vars.kbRecordRegion },
+    { "save instant replay",          vars.kbReplaySave },
     "media",
     { "play / pause",                 vars.kbMediaToggle },
     { "next / previous track",        { vars.kbMediaNext, vars.kbMediaPrev } },

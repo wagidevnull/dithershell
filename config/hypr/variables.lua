@@ -125,6 +125,7 @@ return {
     kbRecord                   = "CTRL + ALT + R",
     kbRecordSound              = "SUPER + ALT + R",
     kbRecordRegion             = "SUPER + SHIFT + ALT + R",
+    kbReplaySave               = "CTRL + ALT + S",   -- instant replay (settings > effects)
     kbColorPicker              = "SUPER + SHIFT + C",
 
     -- Media

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Battery saver: below 20% and not charging, the extras go off (snow, the visualizer,
-# the dither fades) and the power profile goes to power saver; plugging in puts back
+# the dither fades, instant replay) and the power profile goes to power saver; plugging in puts back
 # what was on. scripts/battery (the bar's battery block) starts and ends it.
 #   battery-saver on | off     start or end it now
 #   battery-saver status       on while it's saving
@@ -18,15 +18,17 @@ bin="$HOME/.local/bin"
 on() {
     [ -e "$flag" ] && return 0
     snow=no; pgrep -u "$(id -u)" -x hyprsnow >/dev/null && snow=yes
+    replay=no; [ "$("$scripts/record" status)" = replay ] && replay=yes
     dither=$("$bin/dithershell-dither" status 2>/dev/null)
     profile=$("$scripts/powerprofile" get 2>/dev/null)
     mkdir -p "${flag%/*}"
     printf 'snow=%s\ndither=%s\nprofile=%s\n' "$snow" "$dither" "$profile" > "$flag"
     [ "$snow" = yes ] && pkill -u "$(id -u)" -x hyprsnow
+    [ "$replay" = yes ] && "$scripts/record" replay stop
     [ "$dither" = on ] && "$bin/dithershell-dither" off >/dev/null 2>&1
     [ -n "$profile" ] && [ "$profile" != power-saver ] && powerprofilesctl set power-saver 2>/dev/null
     pkill -u "$(id -u)" -RTMIN+9 -x waybar
-    notify-send -a dithershell "Battery saver on" "below 20%: snow, the visualizer and the fades are off until you plug in" 2>/dev/null
+    notify-send -a dithershell "Battery saver on" "below 20%: snow, the visualizer, the fades and instant replay are off until you plug in" 2>/dev/null
     "$scripts/sound" low
 }
 
@@ -35,6 +37,7 @@ off() {
     snow=$(sed -n 's/^snow=//p' "$flag"); dither=$(sed -n 's/^dither=//p' "$flag")
     profile=$(sed -n 's/^profile=//p' "$flag")
     rm -f "$flag"
+    "$scripts/record" replay start   # only when it's switched on
     # snow start itself waits while game mode is on
     [ "$snow" = yes ] && "$scripts/snow" start
     [ "$dither" = on ] && "$bin/dithershell-dither" on >/dev/null 2>&1

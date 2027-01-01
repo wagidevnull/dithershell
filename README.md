@@ -104,7 +104,10 @@ shows it again.
   window, even one on another workspace (settings > effects turns it off).
 - Also in the launcher: `/clip`, `/emoji`, `/pick` (colour), `/shot`, `/ocr` and `/qr`
   (copy the text or QR code in a box on screen; a link is never opened), `/record`
-  (`/record sound` with audio), `/lock`, `/session` and `/tour`.
+  (`/record sound` with audio), `/replay`, `/lock`, `/session` and `/tour`.
+- Instant replay (settings > effects, off at first) keeps the last 30 s to 5 min of the
+  screen in memory; Ctrl+Alt+S saves it to `~/Videos/Replays`. REPLAY on the bar
+  while it runs. The battery saver stops it until you plug in.
 
 | Key | Does |
 | --- | --- |
@@ -118,6 +121,7 @@ shows it again.
 | Super+N | notifications (the list of ones you've had) |
 | Super+Shift+N | sticky note, in front of everything (again or Esc sends it back) |
 | Print, Super+Shift+S | screenshot; region or window with the screen frozen (click a window or drag a box; click the notification to draw on it) |
+| Ctrl+Alt+R / Ctrl+Alt+S | start or stop a recording / save the instant replay |
 | Ctrl+Alt+Delete | session menu (log out, restart and shut down say if an update, a download or a recording is still going) |
 | Super+Shift+E | log out (asks first) |
 | Super+/ | all keybinds |

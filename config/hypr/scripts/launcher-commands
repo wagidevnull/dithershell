@@ -16,6 +16,7 @@
 #   /ocr         copy the text in a box on screen
 #   /qr          copy the text of a QR code on screen
 #   /record      start or stop a screen recording (/record sound: with audio)
+#   /replay      save the instant replay (/replay on, /replay off; settings > effects)
 #   /lock        lock the screen
 #   /session     log out, restart, shut down
 #   /game        game mode on or off (no animations, frames or gaps)
@@ -49,6 +50,15 @@ case "$cmd" in
     /session) later "$scripts/session-menu" ;;
     /game) setsid -f "$scripts/gamemode" toggle >/dev/null 2>&1 ;;
     /tour) later "$scripts/tour" ;;
+    /replay) "$scripts/record" replay save >/dev/null 2>&1 ;;
+    "/replay on"|"/replay off")
+        conf="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell"
+        if [ "$cmd" = "/replay on" ]; then
+            [ -f "$conf/replay" ] || { mkdir -p "$conf"; echo 60 > "$conf/replay"; }
+            "$scripts/record" replay start
+        else
+            rm -f "$conf/replay"; "$scripts/record" replay stop
+        fi >/dev/null 2>&1 ;;
     "/setup "*)
         # says how it went in a notification (a missing wallpaper, a bad name...)
         set -- ${cmd#/setup }

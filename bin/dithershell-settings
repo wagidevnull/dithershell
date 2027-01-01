@@ -53,6 +53,7 @@ BAR_KERNEL = os.path.join(CONF, "bar-kernel")  # kernel version on the bar (top 
 WIDGETS_FILE = os.path.join(CONF, "widgets")    # desktop widgets (scripts/widgets)
 OFF_ART_DITHER = os.path.join(CONF, "off-art-dither")   # the dashboard's album art in full colour   # the dashboard's weather, off while this exists
 WEATHER_UNITS = os.path.join(CONF, "weather-units")
+REPLAY = os.path.join(CONF, "replay")   # instant replay: "SECONDS [sound]", on while it exists
 LYRICS = os.path.join(CONF, "lyrics")   # synced lyrics on the dashboard (scripts/lyrics), on while this exists
 UNITS = [("°C", "c"), ("°F", "f")]
 BAR_START = os.path.join(CONF, "bar-start")      # d, distro or off (look.lua reads it)
@@ -650,12 +651,28 @@ class Settings(Gtk.ApplicationWindow):
                         "are dithered in the theme's colours",
                         not os.path.exists(CONF + "/clipboard-plain"), self.clipboard_dither)
         if glob_battery():
-            self.switch_row(page, "battery saver", "below 20%, snow, the visualizer and the fades go off "
+            self.switch_row(page, "battery saver", "below 20%, snow, the visualizer, the fades and instant replay go off "
                             "and power saver comes on, until you plug in",
                             run(SCRIPTS + "/battery-saver", "auto") == "on",
                             lambda sw, st: self.switch_command(
                                 sw, [SCRIPTS + "/battery-saver", "auto", "on" if st else "off"],
                                 [SCRIPTS + "/battery-saver", "auto"]))
+        # instant replay (scripts/record replay): ~/.config/dithershell/replay holds "SECONDS [sound]"
+        have_gsr = bool(shutil.which("gpu-screen-recorder"))
+        rp = (read_first(REPLAY) or "").split()
+        rp_on = os.path.exists(REPLAY)
+        self.replay_secs = rp[0] if rp and rp[0] in ("30", "60", "120", "300") else "60"
+        self.replay_sound = "sound" in rp[1:]
+        self.switch_row(page, "instant replay", "keeps the last minute or so of the screen, ready to save "
+                        "with Ctrl+Alt+S. Uses some memory and power." if have_gsr else
+                        "needs gpu-screen-recorder", rp_on and have_gsr, self.on_replay).set_sensitive(have_gsr)
+        self.replay_opts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=24, visible=rp_on and have_gsr)
+        page.append(self.replay_opts)
+        lengths = ["30", "60", "120", "300"]
+        self.choice_row(self.replay_opts, "length", "seconds kept", ["30 s", "1 min", "2 min", "5 min"],
+                        lengths.index(self.replay_secs), lambda i: self.set_replay(secs=lengths[i]))
+        self.switch_row(self.replay_opts, "with sound", "the desktop's sound too", self.replay_sound,
+                        lambda _sw, st: self.set_replay(sound=st) or False)
         self.switch_row(page, "lock screen dither", "the lock screen dithers in and out (Hyprland plugin)",
                         run("dithershell-lockfade", "status") == "on", self.on_lockfade)
         page.append(self.lock_note)
@@ -859,6 +876,9 @@ class Settings(Gtk.ApplicationWindow):
 
     def fill_setups(self):
         self.clear(self.setups_box)
+        if not os.path.exists(self.SETUP):
+            self.item_row(self.setups_box, "not installed", "dithershell-setup is missing: run install.sh again")
+            return
         out = run(self.SETUP, "list") or ""
         for line in out.splitlines():
             parts = line.split("\t")
@@ -872,7 +892,7 @@ class Settings(Gtk.ApplicationWindow):
 
     def save_setup(self, text):
         name = text.strip()
-        if name:
+        if name and os.path.exists(self.SETUP):
             self.setup_cmd("save", name)
 
     def setup_cmd(self, cmd, name):
@@ -1865,6 +1885,40 @@ class Settings(Gtk.ApplicationWindow):
         except OSError:
             return True
         return False
+
+    def on_replay(self, sw, state):
+        try:
+            if state:
+                self.write_replay()
+            elif os.path.exists(REPLAY):
+                os.remove(REPLAY)
+        except OSError:
+            return True
+        self.replay_opts.set_visible(state)
+        subprocess.Popen([SCRIPTS + "/record", "replay", "start" if state else "stop"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return False
+
+    def write_replay(self):
+        os.makedirs(CONF, exist_ok=True)
+        with open(REPLAY, "w") as f:
+            f.write(self.replay_secs + (" sound" if self.replay_sound else "") + "\n")
+
+    def set_replay(self, secs=None, sound=None):
+        """A new length or sound: written, and the replay restarted to take it."""
+        if secs is not None:
+            self.replay_secs = secs
+        if sound is not None:
+            self.replay_sound = sound
+        if not os.path.exists(REPLAY):
+            return
+        self.write_replay()
+
+        def restart():
+            subprocess.run([SCRIPTS + "/record", "replay", "stop"], capture_output=True)
+            time.sleep(1)
+            subprocess.run([SCRIPTS + "/record", "replay", "start"], capture_output=True)
+        threading.Thread(target=restart, daemon=True).start()
 
     def on_lyrics(self, sw, state):
         try:

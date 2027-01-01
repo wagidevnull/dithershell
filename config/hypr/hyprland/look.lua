@@ -299,7 +299,7 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "align": 0.5,
         "signal": 9,
         "interval": 1,
-        "on-click": "]] .. home .. [[/.config/hypr/scripts/record"
+        "on-click": "]] .. home .. [[/.config/hypr/scripts/record click"
     },
     "custom/notifications": {
         "exec": "]] .. home .. [[/.config/hypr/scripts/notifications waybar",
@@ -474,6 +474,7 @@ window#waybar.empty #window { padding: 0; }
 #custom-netspeed.idle { opacity: 0.6; }
 #custom-btbattery.low { background: @red@; color: @bg@; }
 #custom-record { background: @red@; color: @bg@; margin: 0 6px; padding: 0 6px; }
+#custom-record.replay { background: @fg@; }
 /* the mic or screen in use (waybar's privacy module): like the recording block */
 #privacy { background: @red@; margin: 0 6px; padding: 0 6px; }
 #privacy-item, #privacy-item.screenshare, #privacy-item.audio-in { color: @bg@; padding: 0 2px; }
