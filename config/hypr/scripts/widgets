@@ -77,7 +77,7 @@ CLOSE = 22      # px: the boxes in a widget's corners in the editor
 SNAP = 16       # px from a screen edge that a widget snaps to it
 STYLES = ["framed", "dithered", "bare"]
 KIND_NAMES = [("clock", "clock"), ("analog", "analog clock"), ("calendar", "calendar"), ("weather", "weather"),
-              ("system", "system"), ("media", "now playing"), ("visualizer", "visualizer"),
+              ("system", "system"), ("media", "now playing"), ("lyrics", "lyrics"), ("visualizer", "visualizer"),
               ("terminal", "terminal"), ("note", "sticky note")]
 
 
@@ -711,6 +711,49 @@ class Media(Widget):
         text(cr, "%s  %s / %s" % (state, dash.clock(info["position"]), dash.clock(info["mpris:length"])),
              x, a - 16, 11, 0.7)
         return x + width, a
+
+
+class Lyrics(Widget):
+    """Synced lyrics for what's playing: the line before, the line now (bold), the
+    line after. Needs lyrics switched on in settings > dashboard (it asks lrclib.net)."""
+    every = 500    # ms: redraws follow the song; the player is asked every 2 s
+    WIDTH = 360
+
+    def __init__(self, app, item):
+        self.lyr = dash.load_lyrics()
+        self.follow = self.lyr.Follow(lambda: GLib.idle_add(lambda: self.render() and False)) if self.lyr else None
+        self.polls, self.info, self.shown = 0, None, None
+        super().__init__(app, item)
+
+    def visible_now(self):
+        if not self.follow:
+            return False
+        if self.polls % 4 == 0:
+            self.info = dash.player()
+            self.follow.update(self.info)
+        self.polls += 1
+        return bool(self.info and self.follow.lines())
+
+    def tick(self):
+        lines = self.follow.lines() if self.follow and self.info else None
+        if self.polls % 4 == 0 or lines != self.shown:   # redraw only when a line moves on
+            self.render()
+        else:
+            self.polls += 1
+        return True
+
+    def content(self, cr):
+        lines = self.follow.lines() if self.follow and self.info else None
+        self.shown = lines
+        if not lines:   # shown only in the editor
+            note = "lyrics: switch on in settings > dashboard" if not (self.lyr and self.lyr.enabled()) \
+                else "lyrics: nothing playing"
+            lines = ("", note, "")
+        w = self.WIDTH
+        _, h1 = text(cr, lines[0] or " ", 0, 0, 12, 0.55, width=w)
+        _, h2 = text(cr, lines[1] or " ", 0, h1 + 4, 15, bold=True, width=w)
+        _, h3 = text(cr, lines[2] or " ", 0, h1 + h2 + 8, 12, 0.55, width=w)
+        return w, h1 + h2 + h3 + 8
 
 
 class Cava:
@@ -1456,7 +1499,7 @@ class Note(Widget):
         super().remove()
 
 
-KINDS = {"clock": Clock, "analog": Analog, "calendar": Calendar, "note": Note, "weather": Weather, "system": System, "media": Media,
+KINDS = {"clock": Clock, "analog": Analog, "calendar": Calendar, "note": Note, "weather": Weather, "system": System, "media": Media, "lyrics": Lyrics,
          "visualizer": Visualizer, "terminal": Terminal}
 
 

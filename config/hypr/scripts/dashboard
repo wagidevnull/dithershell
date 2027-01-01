@@ -8,6 +8,10 @@ Through playerctl (MPRIS), so it works with Spotify, browsers, mpv and the rest.
 Below it: this month's calendar (arrows or scrolling change month), CPU, memory, disk,
 battery and uptime, and the weather.
 
+Synced lyrics (scripts/lyrics, from lrclib.net) show under the song, the line before,
+the line now and the one after, when ~/.config/dithershell/lyrics exists (settings >
+dashboard). Off at first: it sends the song's title and artist.
+
 Weather comes from open-meteo.com (free, no account), asked with the rough location
 from scripts/location (one decimal, about 10 km), at most every 30 minutes. Switched
 off by ~/.config/dithershell/off-weather; ~/.config/dithershell/weather-units holds
@@ -37,7 +41,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("GtkLayerShell", "0.1")
 import cairo  # noqa: E402
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell, Pango  # noqa: E402
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
@@ -119,6 +123,21 @@ def player():
     if not info["artist"] and " • " in info["title"]:
         info["title"], info["artist"] = info["title"].split(" • ", 1)
     return info
+
+
+def load_lyrics():
+    """scripts/lyrics as a module (it has no .py), or None."""
+    import importlib.machinery
+    import importlib.util
+    try:
+        loader = importlib.machinery.SourceFileLoader(
+            "ds_lyrics", os.path.join(os.path.dirname(os.path.realpath(__file__)), "lyrics"))
+        spec = importlib.util.spec_from_loader("ds_lyrics", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    except (OSError, SyntaxError, ImportError):
+        return None
 
 
 def clock(us):
@@ -448,6 +467,21 @@ class Panel(Gtk.Window):
             row.pack_start(b, False, False, 0)
             if cmd == "play-pause":
                 self.play = b
+        # synced lyrics (settings > dashboard, off at first): the line before, now, after
+        self.lyr = load_lyrics()
+        self.follow = self.lyr.Follow(lambda: GLib.idle_add(lambda: self.draw_lyrics() and False)) if self.lyr else None
+        self.lyrics_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, no_show_all=True,
+                                  margin_start=12, margin_end=12)
+        self.lyric_rows = []
+        for cls in ("dim", "title", "dim"):
+            lab = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=44)
+            lab.get_style_context().add_class(cls)
+            lab.show()
+            self.lyrics_box.pack_start(lab, False, False, 0)
+            self.lyric_rows.append(lab)
+        self.media.pack_start(self.lyrics_box, False, False, 6)
+        if self.follow:
+            GLib.timeout_add(250, lambda: self.draw_lyrics() or True)
         self.media.pack_start(self.rule(), False, False, 0)
 
         # apps playing sound: a volume slider each
@@ -822,6 +856,17 @@ class Panel(Gtk.Window):
         self.refresh_apps()
 
     # -- now playing ------------------------------------------------------------
+    def draw_lyrics(self):
+        lines = self.follow.lines() if self.follow and self.info else None
+        if not lines:
+            self.lyrics_box.hide()
+            return False
+        for lab, text in zip(self.lyric_rows, lines):
+            if lab.get_text() != text:
+                lab.set_text(text)
+        self.lyrics_box.show()
+        return False
+
     def control(self, cmd):
         subprocess.run(["playerctl", cmd], capture_output=True)
         GLib.timeout_add(150, lambda: self.refresh() and False)
@@ -835,6 +880,9 @@ class Panel(Gtk.Window):
             self.album.set_text(info["album"] or info["playerName"])
             self.times.set_text("%s / %s" % (clock(info["position"]), clock(info["mpris:length"])))
             self.play.set_label("󰏤" if info["status"] == "Playing" else "󰐊")
+        if self.follow:
+            self.follow.update(info)
+            self.draw_lyrics()
         url = info["mpris:artUrl"] if info else ""
         # (only with an artist: without one the "title" is often just a page title)
         if info and not url and info["title"] and info["artist"]:

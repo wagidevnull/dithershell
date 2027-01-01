@@ -43,6 +43,8 @@ shows it again.
 
 - Top-right corner: quick settings. Bottom-right corner: system menu. Middle of the
   top edge: dashboard (now playing, app volumes, calendar, system stats, weather).
+  Synced lyrics under the song can be switched on in settings > dashboard; they come
+  from lrclib.net, which gets the song's title and artist.
 - Super+Tab shows every workspace. Click a window to go to it, drag it onto
   another workspace to move it there, middle-click to close it.
 - The bar's bell (or Super+N) lists the notifications you've had, newest first, with a
@@ -76,7 +78,7 @@ shows it again.
 - The lock screen shows the battery, the weather and how many notifications came in
   while it was locked, under the password field.
 - Desktop widgets: a clock (digital or analog), a calendar, sticky notes, weather,
-  system, now playing, a visualizer and any terminal program (fastfetch, lavat, cmatrix), as many of each
+  system, now playing, lyrics, a visualizer and any terminal program (fastfetch, lavat, cmatrix), as many of each
   as you like. `/widgets` (or settings > widgets) opens the editor to add,
   move, resize and set up each one. Outside the editor they stay put and clicks go
   through them. A visualizer can run the full width of the screen, bars up or down.

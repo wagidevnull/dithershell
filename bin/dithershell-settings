@@ -53,6 +53,7 @@ BAR_KERNEL = os.path.join(CONF, "bar-kernel")  # kernel version on the bar (top 
 WIDGETS_FILE = os.path.join(CONF, "widgets")    # desktop widgets (scripts/widgets)
 OFF_ART_DITHER = os.path.join(CONF, "off-art-dither")   # the dashboard's album art in full colour   # the dashboard's weather, off while this exists
 WEATHER_UNITS = os.path.join(CONF, "weather-units")
+LYRICS = os.path.join(CONF, "lyrics")   # synced lyrics on the dashboard (scripts/lyrics), on while this exists
 UNITS = [("°C", "c"), ("°F", "f")]
 BAR_START = os.path.join(CONF, "bar-start")      # d, distro or off (look.lua reads it)
 BAR_WS = os.path.join(CONF, "bar-workspaces")    # how many workspaces the bar always shows
@@ -713,6 +714,8 @@ class Settings(Gtk.ApplicationWindow):
         page = self.page("dashboard", "dashboard", "the panel at the middle of the top edge")
         self.switch_row(page, "dither album art", "off shows the cover as it is",
                         not os.path.exists(OFF_ART_DITHER), self.on_art_dither)
+        self.switch_row(page, "lyrics", "synced lyrics under the song, from lrclib.net "
+                        "(sends the song's title and artist)", os.path.exists(LYRICS), self.on_lyrics)
         weather = not os.path.exists(OFF_WEATHER)
         self.switch_row(page, "weather", "from open-meteo.com (sends your rough location)",
                         weather, self.on_weather)
@@ -1821,6 +1824,17 @@ class Settings(Gtk.ApplicationWindow):
             elif not state:
                 os.makedirs(CONF, exist_ok=True)
                 open(OFF_ART_DITHER, "w").close()
+        except OSError:
+            return True
+        return False
+
+    def on_lyrics(self, sw, state):
+        try:
+            if state:
+                os.makedirs(CONF, exist_ok=True)
+                open(LYRICS, "w").close()
+            elif os.path.exists(LYRICS):
+                os.remove(LYRICS)
         except OSError:
             return True
         return False
