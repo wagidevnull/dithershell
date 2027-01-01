@@ -232,8 +232,8 @@ local bar_config_changed = write(home .. "/.config/waybar/config.jsonc", [[
         "format-icons": { ]] .. ws_format_icons .. [[ },
         "persistent-workspaces": { ]] .. ws_persistent .. [[ },
         "all-outputs": true,
-        "on-scroll-up": "hyprctl dispatch workspace e-1",
-        "on-scroll-down": "hyprctl dispatch workspace e+1"
+        "on-scroll-up": "hyprctl dispatch 'hl.dsp.focus({ workspace = \"e-1\" })'",
+        "on-scroll-down": "hyprctl dispatch 'hl.dsp.focus({ workspace = \"e+1\" })'"
     },
     "custom/layout": {
         "align": 0.5,
