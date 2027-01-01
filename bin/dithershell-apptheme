@@ -5,6 +5,9 @@
       Write dithershell colour files from these "#rrggbb" colours and switch to them:
       qt*ct/colors/dithershell.conf, gtk-{3,4}.0/dithershell.css (imported by gtk.css),
       ~/.local/share/color-schemes/dithershell.colors (copied into kdeglobals).
+      KDE apps (Dolphin...) are also told to use that scheme ([UiSettings] in their rc):
+      outside Plasma their "default" scheme is Breeze, over qt6ct's palette. A qt6ct
+      font set to bitmap Terminus becomes Terminess: Dolphin draws no files with it.
       Called by ~/.config/dithershell/theme.lua's apply() on every Hyprland load.
 """
 import configparser
@@ -88,7 +91,39 @@ def point_qtct(name):
         else:
             text = text.replace("[Appearance]\n", "[Appearance]\n" + line + "\n", 1)
         text = re.sub(r"^custom_palette=.*$", "custom_palette=true", text, flags=re.M)
+        # bitmap Terminus: Dolphin's file view draws nothing (not even icons) with it
+        text = re.sub(r'^(general|fixed)="?Terminus,', lambda m: '%s="Terminess Nerd Font%s,' % (
+            m.group(1), " Mono" if m.group(1) == "fixed" else ""), text, flags=re.M)
         write_if_changed(conf, text)
+
+
+# KDE apps whose colour scheme menu is set to "dithershell"; dolphinrc always, the
+# others when they've been run (their rc is there)
+KDE_APPS = ("dolphinrc", "katerc", "kwriterc", "okularrc", "gwenviewrc", "arkrc", "filelightrc")
+
+
+def point_kde_apps(name):
+    for rc in KDE_APPS:
+        path = os.path.join(CFG, rc)
+        if rc != "dolphinrc" and not os.path.exists(path):
+            continue
+        try:
+            with open(path) as f:
+                text = f.read()
+        except FileNotFoundError:
+            text = ""
+        line = "ColorScheme=" + name
+        m = re.search(r"^\[UiSettings\]\n((?:(?!\[).*\n?)*)", text, re.M)
+        if m:
+            body = m.group(1)
+            if re.search(r"^ColorScheme=.*$", body, re.M):
+                body = re.sub(r"^ColorScheme=.*$", line, body, count=1, flags=re.M)
+            else:
+                body = line + "\n" + body
+            text = text[:m.start(1)] + body + text[m.end(1):]
+        else:
+            text = text.rstrip("\n") + ("\n\n" if text.strip() else "") + "[UiSettings]\n" + line + "\n"
+        write_if_changed(path, text)
 
 
 # ---------- GTK 3 / 4 ----------
@@ -227,6 +262,7 @@ def main(argv):
         write_if_changed(os.path.join(SCHEMES, "dithershell.colors"), kde_scheme(p))
         point_qtct("dithershell")
         point_gtk("dithershell")
+        point_kde_apps("dithershell")
         apply_kde(os.path.join(SCHEMES, "dithershell.colors"))
         return 0
     print(__doc__.strip(), file=sys.stderr)
