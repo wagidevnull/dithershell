@@ -93,7 +93,8 @@ shows it again.
 - Workspaces can have names after their numbers ("1 web"): settings > bar.
 - Hold Alt in the Alt+Tab switcher and it shows a dithered picture of the picked
   window, even one on another workspace (settings > effects turns it off).
-- Also in the launcher: `/clip`, `/emoji`, `/pick` (colour), `/shot`, `/record`
+- Also in the launcher: `/clip`, `/emoji`, `/pick` (colour), `/shot`, `/ocr` and `/qr`
+  (copy the text or QR code in a box on screen; a link is never opened), `/record`
   (`/record sound` with audio), `/lock`, `/session` and `/tour`.
 
 | Key | Does |

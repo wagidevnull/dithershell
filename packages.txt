@@ -35,6 +35,10 @@ cliphist
 ydotool
 gpu-screen-recorder
 hyprpicker
+# copy text or a QR code off the screen (/ocr, /qr)
+tesseract
+tesseract-data-eng
+zbar
 
 # hardware keys, media, audio, bluetooth
 brightnessctl

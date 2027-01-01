@@ -3,6 +3,9 @@
 #   dithershell-screenshot          whole screen
 #   dithershell-screenshot region   drag a box with slurp, or click a window (Esc cancels)
 #   dithershell-screenshot freeze   the same, with the screen frozen while you pick
+#   dithershell-screenshot ocr      pick a box (frozen) and copy the text in it (tesseract)
+#   dithershell-screenshot qr       pick a box (frozen) and copy the QR code's text (zbarimg);
+#                                   a link is only copied and shown, never opened
 #   dithershell-screenshot edit F   open F in satty to draw on it
 # Clicking the notification opens the screenshot in satty (when it's installed).
 # In satty, Enter saves over the screenshot and copies it; Esc closes without saving.
@@ -41,6 +44,45 @@ freeze() {
     while [ $i -lt 20 ] && ! hyprctl layers 2>/dev/null | grep -q 'namespace: hyprpicker'; do sleep 0.05; i=$((i + 1)); done
 }
 unfreeze() { [ -n "$frozen" ] && kill "$frozen" 2>/dev/null; frozen=; }
+
+# esc TEXT: for a notification body (mako reads markup)
+esc() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
+
+if [ "$1" = ocr ] || [ "$1" = qr ]; then
+    if [ "$1" = ocr ]; then need=tesseract pkgs="tesseract tesseract-data-eng"; else need=zbarimg pkgs=zbar; fi
+    if ! command -v "$need" >/dev/null 2>&1; then
+        notify-send -a Screenshot "$need isn't installed" "install $pkgs" 2>/dev/null
+        exit 1
+    fi
+    tmp=$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/dithershell-shot.XXXXXX")
+    frozen=
+    trap 'unfreeze; rm -f "$tmp.png" "$tmp.big.png"' EXIT
+    trap 'exit 1' INT TERM HUP
+    freeze
+    geom=$(windows | slurp) || exit 0
+    grim -g "$geom" "$tmp.png" || exit 1
+    unfreeze
+    if [ "$1" = ocr ]; then
+        # every installed language but osd (orientation only); small text reads better bigger
+        langs=$(tesseract --list-langs 2>/dev/null | tail -n +2 | grep -vx osd | paste -sd+)
+        src="$tmp.png"
+        command -v magick >/dev/null 2>&1 && magick "$tmp.png" -resize 300% -colorspace Gray "$tmp.big.png" 2>/dev/null &&
+            src="$tmp.big.png"
+        out=$(tesseract "$src" stdout ${langs:+-l "$langs"} 2>/dev/null | sed 's/[[:space:]]*$//' | sed '/./,$!d')
+        what=text none="no text found"
+    else
+        out=$(zbarimg --raw -q "$tmp.png" 2>/dev/null)
+        what="QR code" none="no QR code found"
+    fi
+    if [ -z "$(printf '%s' "$out" | tr -d '[:space:]')" ]; then
+        notify-send -a Screenshot "$none" 2>/dev/null
+        exit 0
+    fi
+    printf '%s' "$out" | wl-copy
+    preview=$(printf '%s' "$out" | head -n 3 | cut -c 1-80)
+    notify-send -a Screenshot "Copied the $what" "$(esc "$preview")" 2>/dev/null
+    exit 0
+fi
 
 f="$dir/$(date +%Y-%m-%d_%H-%M-%S).png"
 if [ "$1" = region ] || [ "$1" = freeze ]; then

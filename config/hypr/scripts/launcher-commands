@@ -13,6 +13,8 @@
 #   /emoji       emoji picker
 #   /pick        colour picker (copies the hex)
 #   /shot        screenshot of a region
+#   /ocr         copy the text in a box on screen
+#   /qr          copy the text of a QR code on screen
 #   /record      start or stop a screen recording (/record sound: with audio)
 #   /lock        lock the screen
 #   /session     log out, restart, shut down
@@ -37,6 +39,8 @@ case "$cmd" in
     /emoji) later 'rofi -modi emoji -show emoji' ;;
     /pick) later 'hyprpicker -a' ;;
     /shot) later 'dithershell-screenshot region' ;;
+    /ocr) later 'dithershell-screenshot ocr' ;;
+    /qr) later 'dithershell-screenshot qr' ;;
     /record) later "$scripts/record" ;;
     "/record sound") later "$scripts/record -s" ;;
     /lock) later 'loginctl lock-session' ;;
