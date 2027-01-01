@@ -655,6 +655,18 @@ local function lock_conf(media)
         at.STATUS_Y = math.floor(-(at.INNER / 2) + 24)
     end
     at.BG, at.FG, at.RED = rgba(c.bg), rgba(c.fg), rgba(c.red)
+    -- caps lock: the password box's frame changes colour. The first accent that isn't
+    -- the text, background or wrong-password colour; two-colour themes have none, so a
+    -- mix between the wrong-password red (60%) and the unfocused grey (20%).
+    local caps = mix(c.bg, c.fg, 0.4)
+    for _, k in ipairs({ "yellow", "purple", "cyan", "green", "blue" }) do
+        local v = c[k]
+        if v and v:lower() ~= c.fg:lower() and v:lower() ~= c.bg:lower() and v:lower() ~= c.red:lower() then
+            caps = v
+            break
+        end
+    end
+    at.CAPS = rgba(caps)
     at.STATUS = status_row and ([[
 # battery, weather, notifications while away
 label {
@@ -750,7 +762,7 @@ input-field {
     font_color = @FG@
     check_color = @FG@
     fail_color = @RED@
-    capslock_color = @FG@
+    capslock_color = @CAPS@
     font_family = Terminess Nerd Font
     placeholder_text = password
     fail_text = $FAIL
