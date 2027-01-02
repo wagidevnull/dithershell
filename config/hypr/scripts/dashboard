@@ -34,14 +34,17 @@ import time
 import urllib.parse
 import urllib.request
 
-import gi
+# the lock screen asks for one line every few seconds: no need to load GTK for that
+LOCKLINE = __name__ == "__main__" and sys.argv[1:] == ["lockline"]
+if not LOCKLINE:
+    import gi
 
-gi.require_version("Gdk", "3.0")
-gi.require_version("Gtk", "3.0")
-gi.require_version("GdkPixbuf", "2.0")
-gi.require_version("GtkLayerShell", "0.1")
-import cairo  # noqa: E402
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell, Pango  # noqa: E402
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    gi.require_version("GtkLayerShell", "0.1")
+    import cairo  # noqa: E402
+    from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell, Pango  # noqa: E402
 
 HOME = os.path.expanduser("~")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
@@ -388,6 +391,23 @@ def fetch_weather(force=False):
 def wmo(code, day=True):
     glyph_day, glyph_night, words = WMO.get(code, (CLOUD, CLOUD, ""))
     return (glyph_day if day else glyph_night), words
+
+
+def lockline():
+    """'GLYPH 41°F' from the cached weather, for the lock screen; '' when off or unknown."""
+    if not weather_on():
+        return ""
+    try:
+        cur = json.load(open(WEATHER_CACHE)).get("current", {})
+        glyph, _ = wmo(cur.get("weather_code"), bool(cur.get("is_day", 1)))
+        return "%s %d°%s" % (glyph, round(cur["temperature_2m"]), weather_units().upper())
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
+if LOCKLINE:
+    print(lockline())
+    sys.exit(0)
 
 
 # -- the panel ------------------------------------------------------------------
@@ -983,22 +1003,7 @@ class Panel(Gtk.Window):
         return True
 
 
-def lockline():
-    """'GLYPH 41°F' from the cached weather, for the lock screen; '' when off or unknown."""
-    if not weather_on():
-        return ""
-    try:
-        cur = json.load(open(WEATHER_CACHE)).get("current", {})
-        glyph, _ = wmo(cur.get("weather_code"), bool(cur.get("is_day", 1)))
-        return "%s %d°%s" % (glyph, round(cur["temperature_2m"]), weather_units().upper())
-    except (OSError, ValueError, KeyError, TypeError):
-        return ""
-
-
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "lockline":
-        print(lockline())
-        sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "weather":   # print the weather answer (for testing)
         print(json.dumps(fetch_weather(force="--now" in sys.argv), indent=1))
         sys.exit(0)
