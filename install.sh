@@ -53,10 +53,10 @@ fi
 # palettize (wallpaper recolouring, settings > wallpaper): a separate script, not an
 # Arch package. Fetch it if it isn't installed; dithershell works without it.
 if ! command -v palettize >/dev/null 2>&1; then
-    printf 'palettize (wallpaper recolouring) is not installed. Fetch it from github.com/wagidevnull/palettize? [y/N] '
-    read -r ans || ans=   # no terminal: skip
+    printf 'palettize (wallpaper recolouring) is not installed. Fetch it from github.com/wagidevnull/palettize? [Y/n] '
+    read -r ans || ans=n   # no terminal: skip
     case "$ans" in
-        y|Y|yes)
+        ''|y|Y|yes)   # Enter: yes
             { if [ -d "$HOME/palettize/.git" ]; then git -C "$HOME/palettize" pull --ff-only
               else git clone https://github.com/wagidevnull/palettize "$HOME/palettize"; fi &&
               "$HOME/palettize/install.sh"; } || echo "palettize: download or install failed, skipped" ;;
