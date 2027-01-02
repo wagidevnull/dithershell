@@ -1,0 +1,102 @@
+#!/bin/sh
+# Some apps read the theme's colours only when they start: Firefox (textfox's
+# chrome/config.css, written by theme.lua) and Dolphin (Qt colours through qt6ct).
+# After a theme change, if one is running, this offers to restart it with the same
+# windows and tabs. Nothing happens unless you press the button.
+#   theme-restart NAME     (look.lua runs it when the theme changes)
+# Testing: FIREFOX_PID + FIREFOX_PROFILE, DOLPHIN_PIDS pick other instances.
+name=${1:-new}
+uid=$(id -u)
+
+# ---- what's running ----
+profile=${FIREFOX_PROFILE:-$(ls -d "$HOME"/.config/mozilla/firefox/*.default-release \
+    "$HOME"/.mozilla/firefox/*.default-release 2>/dev/null | head -n1)}
+ff=
+if [ -n "$profile" ] && [ -f "$profile/chrome/config.css" ]; then   # textfox
+    ff=${FIREFOX_PID:-$(pgrep -o -u "$uid" -x firefox)}
+fi
+dol=${DOLPHIN_PIDS:-$(pgrep -u "$uid" -x dolphin | tr '\n' ' ')}
+dol=$(echo $dol)
+case "$ff,$dol" in
+    ,) exit 0 ;;   # neither: they get the colours when they start
+    ?*,) apps=Firefox ;;
+    ,?*) apps=Dolphin ;;
+    *) apps="Firefox and Dolphin" ;;
+esac
+case "$apps" in *and*) it=they; its=their; s= ;; *) it=it; its=its; s=s ;; esac
+
+# windows of process $1, by address
+windows() {
+    hyprctl clients -j 2>/dev/null | PID=$1 python3 -c '
+import json, os, sys
+print(" ".join(c["address"] for c in json.load(sys.stdin) if str(c["pid"]) == os.environ["PID"]))' 2>/dev/null
+}
+close() { hyprctl dispatch "hl.dsp.window.close({ window = 'address:$1' })" >/dev/null 2>&1; }
+# wait up to 20 s for process $1 to end
+gone() {
+    i=0
+    while kill -0 "$1" 2>/dev/null; do
+        i=$((i + 1))
+        [ $i -gt 100 ] && return 1
+        sleep 0.2
+    done
+}
+failed() { notify-send -a "$1" "$1 didn't quit" "Restart it yourself to get the new colours." 2>/dev/null; }
+
+restart_firefox() {
+    pid=$1
+    cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+    # One window: closing it is a clean quit (the session is saved as it is). More:
+    # closing them one by one would keep only the last, so it gets SIGTERM, which
+    # Firefox treats like a crash: it comes back from its recovery file (every 15 s).
+    wins=$(windows "$pid")
+    case "$wins" in
+        *" "*|"") kill -TERM "$pid" 2>/dev/null || return ;;
+        *) close "$wins" ;;
+    esac
+    gone "$pid" || { failed Firefox; return; }
+    sleep 0.5   # the profile lock goes just after the process
+    # restore this session once, as Firefox's own restart does (after a clean quit)
+    printf 'user_pref("browser.sessionstore.resume_session_once", true);\n' >> "$profile/prefs.js"
+    if [ -n "$FIREFOX_PROFILE" ]; then
+        setsid -f $cmd >/dev/null 2>&1   # testing: the same command again
+    else
+        setsid -f firefox >/dev/null 2>&1
+    fi
+}
+
+restart_dolphin() {
+    # Closing a window is a clean quit, and a new Dolphin opens the folders and tabs
+    # the last one had (its "show on startup" setting, on by default). With more than
+    # one Dolphin, only the last closed one's folders come back, so one starts again.
+    for pid in $dol; do
+        for w in $(windows "$pid"); do close "$w"; done
+        gone "$pid" || { failed Dolphin; return; }
+    done
+    setsid -f dolphin >/dev/null 2>&1
+}
+
+# ---- the offer: one at a time, a newer theme change replaces the last one's ----
+run=${XDG_RUNTIME_DIR:-/tmp}/dithershell-theme-restart
+old=$(cat "$run.pid" 2>/dev/null)
+[ -n "$old" ] && [ "$old" != "$$" ] && kill "$old" 2>/dev/null
+echo $$ > "$run.pid"
+out=$(mktemp "$run.XXXXXX") || exit 1
+np=
+trap '[ -n "$np" ] && kill "$np" 2>/dev/null; rm -f "$out"; [ "$(cat "$run.pid" 2>/dev/null)" = "$$" ] && rm -f "$run.pid"' EXIT
+trap 'exit 0' TERM INT
+
+id=$(cat "$run.id" 2>/dev/null)
+notify-send -a dithershell -p ${id:+-r "$id"} -A restart="restart $apps" \
+    "$apps keep$s the old colours" \
+    "The $name theme shows when $it restart$s. $(echo "$its" | sed 's/./\U&/') windows and tabs come back." \
+    >"$out" 2>/dev/null &
+np=$!
+wait "$np"
+np=
+head -n1 "$out" > "$run.id"
+grep -qx restart "$out" || exit 0
+
+[ -n "$ff" ] && restart_firefox "$ff" &
+[ -n "$dol" ] && restart_dolphin &
+wait
