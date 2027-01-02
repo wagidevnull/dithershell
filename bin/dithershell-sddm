@@ -56,6 +56,17 @@ sync() {
     fi
 }
 
+# root for the install and remove steps: pkexec's password popup on the desktop; sudo in a
+# terminal with no desktop (install.sh on a new system: polkit may only just have been
+# installed, and its text prompt then fails with "No session for cookie")
+asroot() {
+    if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        pkexec "$@"
+    fi
+}
+
 case "${1:-}" in
     sync) sync ;;
     status) [ -f "$sddmconf" ] && [ -d "$dest" ] && [ "$(systemctl is-enabled sddm 2>/dev/null)" = enabled ] \
@@ -63,14 +74,14 @@ case "${1:-}" in
     install)
         [ -d "$src" ] || { echo "no theme files at $src" >&2; exit 1; }
         dm=$(systemctl show -p Id --value display-manager.service 2>/dev/null || true)
-        pkexec "$(readlink -f "$0")" root-install "$(id -un)" "$(readlink -f "$src")"
+        asroot "$(readlink -f "$0")" root-install "$(id -un)" "$(readlink -f "$src")" || exit 1
         sync
         case "$dm" in
             ""|sddm.service|display-manager.service) echo "installed: SDDM uses the dithershell theme from the next login screen" ;;
             *) echo "installed: SDDM with the dithershell theme replaces ${dm%.service} from the next boot" ;;
         esac ;;
     remove)
-        pkexec "$(readlink -f "$0")" root-remove
+        asroot "$(readlink -f "$0")" root-remove || exit 1
         echo "removed: back to SDDM's default theme, or the login screen you had before" ;;
     test)
         d=$dest; [ -d "$d" ] || d=$(readlink -f "$src")

@@ -246,6 +246,14 @@ so `dithershell-sddm sync` copies the theme colours and lock screen wallpaper to
 name under the box (or press F1) to change session. After pulling an update, run
 `dithershell-sddm install` again to copy the new theme files.
 
+## Later
+
+Bigger things planned, not started yet:
+
+- niri support, alongside Hyprland
+- Void Linux (xbps packages, runit services)
+- NixOS (a flake or home-manager module)
+
 ## Credits
 
 - bar design: [oxwm](https://github.com/tonybanters/oxwm)
