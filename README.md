@@ -144,7 +144,9 @@ Pick one in the settings window, or set
 
 In the settings window, hovering a theme shows your desktop around the window in its
 colours, before you pick it. It's a recoloured screenshot, so photos and app icons
-look rougher than they will for real.
+look rougher than they will for real. With palettize on, the wallpaper uses its real
+recoloured copy; a theme you haven't used yet gets a rough two-colour one first, and
+the real one is made while you hover.
 
 The theme also reaches kitty, foot, GTK and Qt apps, xclock, and Firefox if
 textfox is installed.
