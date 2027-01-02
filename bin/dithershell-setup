@@ -29,7 +29,7 @@ CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithe
 SETUPS = os.path.join(os.environ.get("XDG_DATA_HOME", HOME + "/.local/share"), "dithershell", "setups")
 THEME = os.path.join(CONF, "theme.lua")
 SCRIPTS = os.path.join(HOME, ".config/hypr/scripts")
-KEEP = ["bar-*", "clock-12h", "workspace-names", "palettize*", "ring-colours", "window-frame", "snow", "widgets",
+KEEP = ["bar-*", "clock-12h", "screenshot-dither", "workspace-names", "palettize*", "ring-colours", "window-frame", "snow", "widgets",
         "wallpaper-source", "lock-wallpaper", "workspace-wallpapers", "wallpaper-theme", "theme-auto",
         "off-art-dither"]
 LINKS = ("wallpaper-source", "lock-wallpaper")   # links to images: kept as links

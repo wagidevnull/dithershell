@@ -133,6 +133,10 @@ shows it again.
 
 The rest of the bindings, and the default apps, are in `config/hypr/variables.lua`.
 
+Screenshots go to `~/Pictures/Screenshots`. Turn on "dithered screenshots" (settings,
+effects) and each one also gets a copy dithered in the theme's colours, which is the one
+copied. It needs palettize.
+
 ## Themes
 
 ![16 of the themes](docs/themes.png)

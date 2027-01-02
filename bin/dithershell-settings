@@ -657,6 +657,11 @@ class Settings(Gtk.ApplicationWindow):
         self.switch_row(page, "dithered clipboard images", "image previews in the clipboard (Super+V) "
                         "are dithered in the theme's colours",
                         not os.path.exists(CONF + "/clipboard-plain"), self.clipboard_dither)
+        if shutil.which("palettize"):
+            self.switch_row(page, "dithered screenshots", "screenshots also get a dithered copy in the "
+                            "theme's colours, which is the one copied",
+                            os.path.exists(CONF + "/screenshot-dither"),
+                            lambda _sw, st: self.flag_file(CONF + "/screenshot-dither", st))
         if glob_battery():
             self.switch_row(page, "battery saver", "below 20%, snow, the visualizer, the fades and instant replay go off "
                             "and power saver comes on, until you plug in",

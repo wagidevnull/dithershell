@@ -8,6 +8,9 @@
 #                                   a link is only copied and shown, never opened
 #   dithershell-screenshot edit F   open F in satty to draw on it
 # Clicking the notification opens the screenshot in satty (when it's installed).
+# With ~/.config/dithershell/screenshot-dither (settings > effects), each screenshot also
+# gets a copy dithered in the theme's colours (NAME-dithered.png, by palettize); that copy
+# is the one copied and shown.
 # In satty, Enter saves over the screenshot and copies it; Esc closes without saving.
 dir="$HOME/Pictures/Screenshots"
 mkdir -p "$dir"
@@ -96,6 +99,18 @@ if [ "$1" = region ] || [ "$1" = freeze ]; then
     unfreeze
 else
     grim "$f" || exit 1
+fi
+# the dithered copy: the theme's colours, each once, with palettize's error diffusion
+if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/dithershell/screenshot-dither" ] && command -v palettize >/dev/null 2>&1; then
+    cols=$(THEME="${XDG_CONFIG_HOME:-$HOME/.config}/dithershell/theme.lua" lua -e '
+        local c, seen, out = dofile(os.getenv("THEME")).colors, {}, {}
+        for _, k in ipairs({ "bg", "fg", "dark", "grey", "red", "green", "yellow", "blue", "purple", "cyan", "lavender" }) do
+            local v = c[k] and c[k]:sub(1, 7)
+            if v and not seen[v] then seen[v] = true; out[#out + 1] = v end
+        end
+        print(table.concat(out, ","))' 2>/dev/null </dev/null)
+    d="${f%.png}-dithered.png"
+    [ -n "$cols" ] && palettize "$f" -c "$cols" -m dither -o "$d" >/dev/null 2>&1 && [ -s "$d" ] && f=$d
 fi
 wl-copy --type image/png < "$f"
 if command -v satty >/dev/null 2>&1; then
