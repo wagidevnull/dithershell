@@ -3,6 +3,15 @@
 # while locked, e.g. "󰁹 95%    󰖙 41°F    󰂚 2 new". Weather comes from the dashboard's
 # cache (no network call while locked) and only while weather is on (settings >
 # dashboard). Prints nothing when there's none of them.
+#
+# hyprlock runs its labels' commands one at a time, so a slow one here holds up the
+# clock. So this only prints: dithershell-lock works out the weather and the count
+# while locked. (Don't start anything in the background here either: hyprlock waits
+# for that too.)
+run=${XDG_RUNTIME_DIR:-/tmp}
+weather=$run/dithershell-lock-weather
+count=$run/dithershell-lock-count
+
 out=
 bat=$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1)
 if [ -n "$bat" ] && read -r pct < "$bat/capacity" 2>/dev/null; then
@@ -15,8 +24,9 @@ if [ -n "$bat" ] && read -r pct < "$bat/capacity" 2>/dev/null; then
     esac
     out="$icon $pct%"
 fi
-w=$("$HOME/.config/hypr/scripts/dashboard" lockline 2>/dev/null)
+w=; n=
+[ -r "$weather" ] && read -r w < "$weather"
+[ -r "$count" ] && read -r n < "$count"
 [ -n "$w" ] && out="${out:+$out    }$w"
-n=$("$HOME/.config/hypr/scripts/notifications" lockcount 2>/dev/null)
 [ -n "$n" ] && out="${out:+$out    }$n"
 printf '%s\n' "$out"
