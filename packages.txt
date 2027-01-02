@@ -44,8 +44,6 @@ zbar
 brightnessctl
 playerctl
 wireplumber
-# PipeWire as the JACK provider (pacman asks otherwise, on a new system)
-pipewire-jack
 bluez-utils
 
 # hot corners (scripts/hotcorners) and the settings menu's theme picker
@@ -87,8 +85,6 @@ gammastep
 geoclue
 
 # look: fonts, icons (breeze-dark), cursor (variables.lua cursorTheme)
-# a general text font (pacman asks which ttf-font otherwise)
-noto-fonts
 terminus-font
 ttf-terminus-nerd
 breeze-icons

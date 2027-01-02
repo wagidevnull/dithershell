@@ -15,6 +15,12 @@ link() { # link <repo path> <target>
 # packages first: without them the new session starts with no bar, wallpaper or
 # notifications. -Syu, not -S: stale package lists make every download fail.
 missing=$(pacman -T $(grep -v '^#' "$here/packages.txt") 2>/dev/null || true)
+# virtual packages that pacman would stop to ask about on a new system: a JACK and a
+# general font provider. Only when nothing provides them yet, so a system with jack2
+# (CachyOS) isn't asked to swap it.
+pacman -T jack >/dev/null 2>&1 || missing="$missing pipewire-jack"
+pacman -T ttf-font >/dev/null 2>&1 || missing="$missing noto-fonts"
+missing=$(echo $missing)
 if [ -n "$missing" ]; then
     echo "missing packages:" $missing
     printf 'Install them now with sudo pacman -Syu? [Y/n] '
@@ -100,12 +106,27 @@ fi
 # login screen: SDDM with the dithershell theme. Installs SDDM and replaces another login
 # screen (greetd, gdm...) from the next boot if needed. Needs root, so it asks first.
 if [ "$("$here/bin/dithershell-sddm" status)" = off ]; then
-    if command -v sddm >/dev/null 2>&1; then
+    # another desktop shell's own login screen (noctalia's on CachyOS, DankMaterialShell's...):
+    # switching shells should switch that too, so yes is the default then
+    other=
+    dm=$(systemctl show -p Id --value display-manager.service 2>/dev/null || true)
+    if [ "$dm" = greetd.service ]; then
+        case "$(grep -v '^[[:space:]]*#' /etc/greetd/config.toml 2>/dev/null)" in
+            *noctalia*) other=noctalia ;;
+            *dms*|*dankmaterial*) other=DankMaterialShell ;;
+            *caelestia*) other=Caelestia ;;
+            *quickshell*|*qs\ *) other="a Quickshell shell" ;;
+        esac
+    fi
+    if [ -n "$other" ]; then
+        printf "You're using %s's login screen. Switch to dithershell's? Installs SDDM, from the next boot (asks for your password) [Y/n] " "$other"
+    elif command -v sddm >/dev/null 2>&1; then
         printf 'Use the dithershell login screen for SDDM? (asks for your password) [y/N] '
     else
         printf 'Use the dithershell login screen? Installs SDDM, from the next boot (asks for your password) [y/N] '
     fi
-    read -r ans || ans=
+    read -r ans || ans=n   # no terminal: skip
+    [ -z "$ans" ] && [ -n "$other" ] && ans=y
     case "$ans" in
         y|Y|yes) "$here/bin/dithershell-sddm" install || echo "sddm theme: install failed, skipped" ;;
         *) echo "skipped: login screen (dithershell-sddm install, or settings > lock screen)" ;;
