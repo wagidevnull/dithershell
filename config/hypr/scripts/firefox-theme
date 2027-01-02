@@ -1,0 +1,65 @@
+#!/bin/sh
+# Firefox reads textfox's colours (chrome/config.css, written by theme.lua) only when it
+# starts. After a theme change, if Firefox is running with textfox, this offers to
+# restart it with the same windows and tabs. Nothing happens unless you press the button.
+#   firefox-theme NAME     (look.lua runs it when the theme changes)
+# Testing: FIREFOX_PID and FIREFOX_PROFILE pick another Firefox and profile.
+name=${1:-new}
+uid=$(id -u)
+
+profile=${FIREFOX_PROFILE:-$(ls -d "$HOME"/.config/mozilla/firefox/*.default-release \
+    "$HOME"/.mozilla/firefox/*.default-release 2>/dev/null | head -n1)}
+[ -n "$profile" ] && [ -f "$profile/chrome/config.css" ] || exit 0   # no textfox
+pid=${FIREFOX_PID:-$(pgrep -o -u "$uid" -x firefox)}
+[ -n "$pid" ] || exit 0   # not running: it gets the colours when it starts
+
+# one offer at a time: a newer theme change replaces the last one's
+run=${XDG_RUNTIME_DIR:-/tmp}/dithershell-firefox-theme
+old=$(cat "$run.pid" 2>/dev/null)
+[ -n "$old" ] && [ "$old" != "$$" ] && kill "$old" 2>/dev/null
+echo $$ > "$run.pid"
+out=$(mktemp "$run.XXXXXX") || exit 1
+np=
+trap '[ -n "$np" ] && kill "$np" 2>/dev/null; rm -f "$out"; [ "$(cat "$run.pid" 2>/dev/null)" = "$$" ] && rm -f "$run.pid"' EXIT
+trap 'exit 0' TERM INT
+
+id=$(cat "$run.id" 2>/dev/null)
+notify-send -a Firefox -p ${id:+-r "$id"} -A restart="restart Firefox" \
+    "Firefox keeps the old colours" \
+    "It takes the $name theme when it restarts. Your windows and tabs come back." >"$out" 2>/dev/null &
+np=$!
+wait "$np"
+np=
+head -n1 "$out" > "$run.id"
+grep -qx restart "$out" || exit 0
+
+cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+# Quit. With one window, closing it is a clean quit (the session is saved as it is).
+# With more, closing them one by one would keep only the last, so it gets SIGTERM,
+# which Firefox treats like a crash: it comes back from its recovery file, written
+# every 15 seconds.
+wins=$(hyprctl clients -j 2>/dev/null | PID=$pid python3 -c '
+import json, os, sys
+print(" ".join(c["address"] for c in json.load(sys.stdin) if str(c["pid"]) == os.environ["PID"]))' 2>/dev/null)
+case "$wins" in
+    *" "*|"") kill -TERM "$pid" 2>/dev/null || exit 0 ;;
+    *) hyprctl dispatch "hl.dsp.window.close({ window = 'address:$wins' })" >/dev/null 2>&1 ;;
+esac
+i=0
+while kill -0 "$pid" 2>/dev/null; do
+    i=$((i + 1))
+    if [ $i -gt 100 ]; then
+        notify-send -a Firefox "Firefox didn't quit" "Restart it yourself to get the new colours." 2>/dev/null
+        exit 1
+    fi
+    sleep 0.2
+done
+sleep 0.5   # the profile lock goes just after the process
+
+# restore this session once, as Firefox's own restart does (after a clean quit)
+printf 'user_pref("browser.sessionstore.resume_session_once", true);\n' >> "$profile/prefs.js"
+if [ -n "$FIREFOX_PROFILE" ]; then
+    setsid -f $cmd >/dev/null 2>&1   # testing: the same command again
+else
+    setsid -f firefox >/dev/null 2>&1
+fi

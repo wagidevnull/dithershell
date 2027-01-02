@@ -47,6 +47,8 @@ do
         end
         if last then
             os.execute("setsid -f " .. home .. "/.config/hypr/scripts/hook theme " .. T.name .. " >/dev/null 2>&1")
+            -- a running Firefox keeps textfox's old colours until it restarts: offer to
+            os.execute("setsid -f " .. home .. "/.config/hypr/scripts/firefox-theme " .. T.name .. " >/dev/null 2>&1")
         end
     end
 end

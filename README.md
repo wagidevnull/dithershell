@@ -150,6 +150,8 @@ the real one is made while you hover.
 
 The theme also reaches kitty, foot, GTK and Qt apps, xclock, and Firefox if
 textfox is installed.
+Firefox only reads textfox's colours when it starts, so after a theme change a
+notification offers to restart it; your windows and tabs come back.
 
 To switch between a light and a dark theme at sunrise and sunset, turn on
 "light and dark by time" on the settings window's theme page.
