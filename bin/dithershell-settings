@@ -89,8 +89,13 @@ THUMB_W, THUMB_H = 200, 120
 MATCH = "match desktop"
 
 
-def run(*cmd):
-    return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+def run(*cmd, timeout=5):
+    """A command's output, or "" if it fails or hangs (bluetoothctl waits forever for a
+    bluetoothd that isn't running, which would keep the window from ever opening)."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 def mirror_of(m, mons):
@@ -125,12 +130,23 @@ def nmcli_rows(*args):
     return rows
 
 
+def bt_running():
+    """bluetoothd is on the system bus (else bluetoothctl would just wait for it)."""
+    try:
+        r = subprocess.run(["busctl", "--system", "status", "org.bluez"], capture_output=True, timeout=3)
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def bt_powered():
-    return "Powered: yes" in run("bluetoothctl", "show")
+    return bt_running() and "Powered: yes" in run("bluetoothctl", "show")
 
 
 def bt_devices():
     devs = []
+    if not bt_running():
+        return devs
     for line in run("bluetoothctl", "devices").splitlines():
         parts = line.split(" ", 2)
         if len(parts) < 3 or parts[0] != "Device":
@@ -1383,7 +1399,7 @@ class Settings(Gtk.ApplicationWindow):
             sw.set_sensitive(True)
             self.show_state(sw, bt_powered())
             self.refresh_bt()
-        self.work(lambda: subprocess.run(["bluetoothctl", "power", "on" if state else "off"], capture_output=True), done)
+        self.work(lambda: subprocess.run(["bluetoothctl", "--timeout", "10", "power", "on" if state else "off"], capture_output=True), done)
         return True
 
     def bt_scan(self):
@@ -1436,7 +1452,7 @@ class Settings(Gtk.ApplicationWindow):
                                capture_output=True, text=True)
             if "Pairing successful" not in r.stdout:
                 return False
-            subprocess.run(["bluetoothctl", "trust", mac], capture_output=True)
+            subprocess.run(["bluetoothctl", "--timeout", "10", "trust", mac], capture_output=True)
             subprocess.run(["bluetoothctl", "--timeout", "15", "connect", mac], capture_output=True)
             return True
 
