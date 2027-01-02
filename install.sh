@@ -50,6 +50,18 @@ if command -v blueman-applet >/dev/null 2>&1; then
     gsettings set org.blueman.general plugin-list "['!StatusNotifierItem']" 2>/dev/null || true
 fi
 
+# Bluetooth: bluez is installed but its service isn't switched on by default. Only asks
+# when there's an adapter (/sys/class/bluetooth) and the service is off.
+if [ -n "$(ls /sys/class/bluetooth 2>/dev/null)" ] && systemctl cat bluetooth.service >/dev/null 2>&1 &&
+    ! systemctl is-enabled -q bluetooth.service 2>/dev/null; then
+    printf 'Bluetooth is off. Switch it on now and at every boot? (asks for your password) [Y/n] '
+    read -r ans || ans=n   # no terminal: skip
+    case "$ans" in
+        ''|y|Y|yes) sudo systemctl enable --now bluetooth.service || echo "bluetooth: couldn't switch it on, skipped" ;;
+        *) echo "skipped: bluetooth (sudo systemctl enable --now bluetooth)" ;;
+    esac
+fi
+
 # palettize (wallpaper recolouring, settings > wallpaper): a separate script, not an
 # Arch package. Fetch it if it isn't installed; dithershell works without it.
 if ! command -v palettize >/dev/null 2>&1; then
