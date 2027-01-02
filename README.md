@@ -142,6 +142,10 @@ or full-colour ones (everforest, gruvbox, nord, ...)
 Pick one in the settings window, or set
 `local theme = "..."` in `config/dithershell/theme.lua` and reload
 
+In the settings window, hovering a theme shows your desktop around the window in its
+colours, before you pick it. It's a recoloured screenshot, so photos and app icons
+look rougher than they will for real.
+
 The theme also reaches kitty, foot, GTK and Qt apps, xclock, and Firefox if
 textfox is installed.
 

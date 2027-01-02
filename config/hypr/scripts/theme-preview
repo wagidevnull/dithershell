@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Shows the desktop in another theme's colours, for the settings window's theme page:
+hovering a theme card shows the screen around the window recoloured, without applying
+anything. The settings window runs this and writes lines to it:
+
+    prepare      take the screenshot now, so the first show is quick (the theme page opened)
+    show NAME    the screen in theme NAME
+    hide         back to the real screen
+    (end of input quits)
+
+How: a screenshot of the window's monitor, with each pixel snapped to the nearest
+colour of the current theme (ImageMagick, once per screenshot), becomes one byte per
+pixel: which slot (bg, fg, red...) it is. A theme is then a lookup from slot to colour,
+done with bytes.translate, so moving between cards is instant. Everything dithershell
+draws is in the theme's colours, the wallpaper too, so this is close to the real thing;
+photos and app icons come out posterised.
+
+    theme-preview test NAME      show NAME for 3 seconds (testing)
+"""
+import collections
+import json
+import os
+import subprocess
+import sys
+import threading
+
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell  # noqa: E402
+import cairo  # noqa: E402
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithershell")
+THEME = os.path.join(CONF, "theme.lua")
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+SETTINGS_CLASS = os.environ.get("DS_SETTINGS_CLASS", "dithershell.settings")   # (testing: another)
+# slots in the order they claim a colour two slots share
+ORDER = ["bg", "fg", "dark", "grey", "red", "green", "yellow", "blue", "purple", "cyan", "lavender", "bar_bg"]
+
+
+def palettes():
+    """{theme: {slot: "#rrggbb"}} and the current theme's name."""
+    out = subprocess.run(
+        ["lua", "-e", 'local t = dofile(os.getenv("THEME")) print("current", "", t.name or "") '
+                      'for _, n in ipairs(t.themes) do for k, v in pairs(t.palettes[n]) do print(n, k, v) end end'],
+        capture_output=True, text=True, env={**os.environ, "THEME": THEME}, stdin=subprocess.DEVNULL).stdout
+    pals, current = collections.defaultdict(dict), None
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        if parts[0] == "current":
+            current = parts[2]
+        elif parts[2].startswith("#") and len(parts[2]) >= 7:
+            pals[parts[0]][parts[1]] = parts[2][:7].lower()
+    return pals, current
+
+
+def slots(pal):
+    """[(slot, colour)], each colour once."""
+    seen, out = set(), []
+    for k in ORDER + sorted(pal):
+        if k in pal and pal[k] not in seen:
+            seen.add(pal[k])
+            out.append((k, pal[k]))
+    return out
+
+
+def hexrgb(c):
+    return int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+
+
+def window_place():
+    """(monitor name, scale, monitor x, y, w, h (logical), settings window rect or None)."""
+    try:
+        mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout)
+        clients = json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout)
+    except (OSError, ValueError):
+        return None
+    win = next((c for c in clients if c.get("class") == SETTINGS_CLASS and c.get("mapped", True)), None)
+    mon = next((m for m in mons if win and m["id"] == win.get("monitor")), None) or \
+        next((m for m in mons if m.get("focused")), mons[0] if mons else None)
+    if not mon:
+        return None
+    sc = mon.get("scale") or 1
+    w, h = round(mon["width"] / sc), round(mon["height"] / sc)
+    rect = None
+    if win:
+        (x, y), (ww, wh) = win["at"], win["size"]
+        rect = (x - mon["x"], y - mon["y"], ww, wh)
+    return mon["name"], sc, mon["x"], mon["y"], w, h, rect
+
+
+class Index:
+    """The screenshot as slot numbers, one byte a pixel."""
+
+    def __init__(self, place, pal):
+        self.place = place
+        name, _sc, _x, _y, _w, _h, _rect = place
+        self.slots = slots(pal)
+        shot = os.path.join(RUN, "dithershell-theme-preview.ppm")
+        pal_img = os.path.join(RUN, "dithershell-theme-preview-pal.ppm")
+        subprocess.run(["grim", "-o", name, "-t", "ppm", shot], check=True, capture_output=True)
+        subprocess.run(["magick", "-size", "1x1"] + ["xc:" + c for _, c in self.slots] + ["+append", pal_img],
+                       check=True, capture_output=True)
+        # nearest current colour for every pixel, no dithering; raw RGB out
+        raw = subprocess.run(["magick", shot, "-dither", "None", "-remap", pal_img, "-depth", "8", "rgb:-"],
+                             check=True, capture_output=True).stdout
+        with open(shot, "rb") as f:   # a PPM: "P6", width, height, 255
+            size = f.read(64).split()[1:3]
+        for f in (shot, pal_img):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        self.w, self.h = int(size[0]), int(size[1])
+        self.key, self.keymap = self.keys(raw)
+
+    def keys(self, raw):
+        """One byte a pixel that tells the colours apart, from one or two channels.
+        Returns (bytes, {key: slot index})."""
+        cols = [hexrgb(c) for _, c in self.slots]
+        chans = [raw[i::3] for i in range(3)]
+        for ch in range(3):
+            vals = [c[ch] for c in cols]
+            if len(set(vals)) == len(vals):
+                return chans[ch], {v: i for i, v in enumerate(vals)}
+        for a in range(3):
+            for b in range(a + 1, 3):
+                va = sorted({c[a] for c in cols})
+                vb = sorted({c[b] for c in cols})
+                pairs = [(c[a], c[b]) for c in cols]
+                if len(set(pairs)) == len(pairs) and len(va) * len(vb) <= 256:
+                    ta = bytes((va.index(v) * len(vb) if v in va else 0) for v in range(256))
+                    tb = bytes((vb.index(v) if v in vb else 0) for v in range(256))
+                    n = self.w * self.h
+                    # add the two bytes a pixel as big numbers: no carries, the sums stay under 256
+                    s = (int.from_bytes(chans[a].translate(ta), "big") +
+                         int.from_bytes(chans[b].translate(tb), "big")).to_bytes(n, "big")
+                    return s, {va.index(pa) * len(vb) + vb.index(pb): i for i, (pa, pb) in enumerate(pairs)}
+        raise ValueError("colours too close to tell apart")
+
+    def render(self, pal):
+        """A GdkPixbuf of the screenshot in palette pal."""
+        new = []
+        for k, _ in self.slots:
+            c = pal.get(k) or (pal.get("bg") if k in ("bg", "bar_bg", "dark", "grey") else pal.get("fg"))
+            new.append(hexrgb(c or "#000000"))
+        tables = []
+        for ch in range(3):
+            t = bytearray(256)
+            for key, i in self.keymap.items():
+                t[key] = new[i][ch]
+            tables.append(bytes(t))
+        out = bytearray(len(self.key) * 3)
+        for ch in range(3):
+            out[ch::3] = self.key.translate(tables[ch])
+        return GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(out)), GdkPixbuf.Colorspace.RGB, False, 8,
+                                               self.w, self.h, self.w * 3)
+
+
+class Preview(Gtk.Window):
+    def __init__(self):
+        super().__init__()
+        self.pals, self.current = palettes()
+        self.theme_mtime = self.mtime()
+        self.index, self.pixbuf, self.want, self.rect = None, None, None, None
+        self.busy = False
+        GtkLayerShell.init_for_window(self)
+        GtkLayerShell.set_namespace(self, "dithershell-theme-preview")
+        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.OVERLAY)   # over the bar too
+        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.NONE)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT,
+                     GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(self, edge, True)
+        GtkLayerShell.set_exclusive_zone(self, -1)
+        screen = self.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual:
+            self.set_visual(visual)
+        self.set_app_paintable(True)
+        self.connect("draw", self.draw)
+        # clicks and the pointer go through to the settings window (else hovering a card
+        # would leave it as soon as this shows). Set once it's mapped: GTK drops it before.
+        self.connect("map", lambda *_: self.input_shape_combine_region(cairo.Region()))
+
+    @staticmethod
+    def mtime():
+        try:
+            return os.stat(os.path.realpath(THEME)).st_mtime
+        except OSError:
+            return 0
+
+    def command(self, line):
+        parts = line.split(None, 1)
+        if not parts:
+            return
+        if self.mtime() != self.theme_mtime:   # a theme was applied: new colours, new screenshot
+            self.theme_mtime = self.mtime()
+            self.pals, self.current = palettes()
+            self.index = None
+        if parts[0] == "show" and len(parts) == 2:
+            name = parts[1].strip()
+            if name == self.current or name not in self.pals:
+                self.hide_now()
+                return
+            self.want = name
+            if self.index:
+                self.paint()
+            else:
+                self.take()   # paints when it's ready
+        elif parts[0] == "hide":
+            self.hide_now()
+        elif parts[0] == "prepare":
+            self.hide_now()
+            self.take()
+
+    def hide_now(self):
+        self.want = None
+        if self.get_visible():
+            self.hide()
+
+    def take(self):
+        """A new screenshot (while nothing of this is showing), in a thread."""
+        if self.busy:
+            return
+        self.busy = True
+        if self.get_visible():
+            self.hide()
+        place = window_place()
+
+        def work():
+            try:
+                idx = Index(place, self.pals[self.current]) if place and self.current in self.pals else None
+            except (OSError, subprocess.CalledProcessError, ValueError) as e:
+                print("theme-preview:", e, file=sys.stderr)
+                idx = None
+            GLib.idle_add(self.taken, idx)
+        threading.Thread(target=work, daemon=True).start()
+
+    def taken(self, idx):
+        self.busy = False
+        self.index = idx
+        if idx and self.want:
+            self.paint()
+        return False
+
+    def paint(self):
+        if not self.index or not self.want:
+            return
+        self.pixbuf = self.index.render(self.pals[self.want])
+        # where the settings window is now (it may have moved, or not been up at the screenshot)
+        fresh = window_place()
+        self.rect = fresh[6] if fresh and fresh[0] == self.index.place[0] else None
+        self.show()
+        self.queue_draw()
+
+    def draw(self, _w, cr):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        if not self.pixbuf or not self.index:
+            return False
+        _n, _sc, _x, _y, w, h, rect = self.index.place
+        cr.save()
+        cr.scale(w / self.index.w, h / self.index.h)
+        Gdk.cairo_set_source_pixbuf(cr, self.pixbuf, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_NEAREST)
+        cr.paint()
+        cr.restore()
+        if self.rect:   # the settings window shows through
+            cr.set_source_rgba(0, 0, 0, 0)
+            cr.rectangle(*self.rect)
+            cr.fill()
+        return False
+
+
+def main():
+    preview = Preview()
+    if sys.argv[1:2] == ["test"] and len(sys.argv) == 3:
+        preview.command("show " + sys.argv[2])
+        GLib.timeout_add(3000, Gtk.main_quit)
+        Gtk.main()
+        return
+
+    def read(source, _cond):
+        line = source.readline()
+        if not line:
+            Gtk.main_quit()
+            return False
+        preview.command(line.strip())
+        return True
+    GLib.io_add_watch(sys.stdin, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, read)
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

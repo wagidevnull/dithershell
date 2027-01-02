@@ -1001,8 +1001,11 @@ class Settings(Gtk.ApplicationWindow):
             self.version_row.get_first_child().get_last_child().set_text(head)
 
     def on_nav(self, _lb, row):
+        self.preview("hide")
         if not row:
             return
+        if row.ds_page == "theme":   # the hover preview's screenshot, before any hover
+            self.preview("prepare")
         self.stack.set_visible_child_name(row.ds_page)
         refresh = self.refreshers.get(row.ds_page)
         if refresh:
@@ -2049,11 +2052,44 @@ class Settings(Gtk.ApplicationWindow):
             card.append(art)
             card.append(self.label(name + ("  (current)" if name == self.theme_name else "")))
             click = Gtk.GestureClick()
-            click.connect("released", lambda *_a, n=name: self.set_theme(n))
+            click.connect("released", lambda *_a, n=name: (self.preview("hide"), self.set_theme(n)))
             card.add_controller(click)
+            # hover: the desktop around this window in that theme (scripts/theme-preview)
+            hover = Gtk.EventControllerMotion()
+            hover.connect("enter", lambda *_a, n=name: self.preview("show " + n))
+            hover.connect("leave", lambda *_a: self.preview("hide", later=True))
+            card.add_controller(hover)
             card.set_cursor(Gdk.Cursor.new_from_name("pointer"))
             flow.append(card)
         self.theme_box.append(flow)
+
+    def preview(self, line, later=False):
+        """Tell the theme preview helper (started on the first hover) what to show.
+        A hide waits a moment, so moving from card to card doesn't flash the real screen."""
+        if getattr(self, "preview_timer", None):
+            GLib.source_remove(self.preview_timer)
+            self.preview_timer = None
+        if later:
+            def go():
+                self.preview_timer = None
+                self.preview(line)
+                return False
+            self.preview_timer = GLib.timeout_add(180, go)
+            return
+        proc = getattr(self, "preview_proc", None)
+        if proc is None or proc.poll() is not None:
+            if line == "hide":
+                return
+            try:
+                proc = self.preview_proc = subprocess.Popen([SCRIPTS + "/theme-preview"], stdin=subprocess.PIPE,
+                                                            stdout=subprocess.DEVNULL, text=True)
+            except OSError:
+                return
+        try:
+            proc.stdin.write(line + "\n")
+            proc.stdin.flush()
+        except (OSError, ValueError):
+            self.preview_proc = None
 
     def build_theme_auto(self, page):
         """Switch + day/night theme menus (scripts/theme-auto reads ~/.config/dithershell/theme-auto)."""
