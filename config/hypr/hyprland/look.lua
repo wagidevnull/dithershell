@@ -75,19 +75,51 @@ do
     end
     if slot and type(c[slot]) == "string" and c[slot]:match("^#%x%x%x%x%x%x$") then ring_inner = c[slot] end
 end
-local frame = ring_outer + ring_gap -- what sits outside the window box
+-- Frame style (settings > theme, ~/.config/dithershell/window-frame):
+--   framed    the rings above (the default)
+--   double    two thin rings with a gap, like a DOS double-line box
+--   (a thick inner ring can't be done: Hyprland's inner glow fades, only the outer
+--   shadow is sharp)
+--   shadow    a thin ring with a hard drop shadow down and right, like old Macs
+--   line      just a thin ring
+local frame_style = "framed"
+do
+    local f = io.open(home .. "/.config/dithershell/window-frame", "r")
+    if f then
+        local v = (f:read("l") or ""):match("^%s*(%S+)")
+        f:close()
+        if v == "double" or v == "shadow" or v == "line" then frame_style = v end
+    end
+end
+-- border: the ring Hyprland draws; outer: what sits outside it (the shadow); inner: the glow
+local border_size, border_col = ring_gap, c.bg
+local shadow_on, shadow_range, shadow_offset = true, ring_outer, "0 0"
+local glow_on, glow_range = true, 3
+if frame_style == "double" then
+    shadow_range = 2
+elseif frame_style == "shadow" then
+    border_size, border_col = 2, ring_inner
+    shadow_range, shadow_offset, glow_on = 1, "6 6", false
+    ring_outer = 7   -- room for the shadow, so it doesn't reach the next window
+elseif frame_style == "line" then
+    border_size, border_col = 2, ring_inner
+    shadow_on, glow_on = false, false
+    ring_outer = 0
+end
+if frame_style == "double" then ring_outer = 2 end
+local frame = ring_outer + border_size -- what sits outside the window box
 
 hl.config({
     general = {
-        border_size = ring_gap,
+        border_size = border_size,
         -- Hyprland's gaps are measured to the border; the shadow ring is extra.
         -- Visible space: 20 px to the screen edge, 20 px between frames.
         gaps_out = 20 + ring_outer,
         gaps_in = (20 + 2 * ring_outer) / 2,
         gaps_workspaces = 20,
         col = {
-            active_border = rgb(c.bg),
-            inactive_border = rgb(c.bg),
+            active_border = rgb(border_col),
+            inactive_border = rgb(border_col),
         },
     },
     decoration = {
@@ -97,18 +129,18 @@ hl.config({
         dim_inactive = false,
         blur = { enabled = false },
         shadow = {
-            enabled = true,
+            enabled = shadow_on,
             sharp = true,
-            range = ring_outer,
+            range = shadow_range,
             render_power = 1,
-            offset = "0 0",
+            offset = shadow_offset,
             scale = 1.0,
             color = rgb(c.fg),
             color_inactive = rgb(c.fg),
         },
         glow = {
-            enabled = true,
-            range = 3,
+            enabled = glow_on,
+            range = glow_range,
             render_power = 1,
             color = rgb(ring_inner),
             color_inactive = rgb(ring_inner),
@@ -116,10 +148,10 @@ hl.config({
     },
     group = {
         col = {
-            border_active = rgb(c.bg),
-            border_inactive = rgb(c.bg),
-            border_locked_active = rgb(c.bg),
-            border_locked_inactive = rgb(c.bg),
+            border_active = rgb(border_col),
+            border_inactive = rgb(border_col),
+            border_locked_active = rgb(border_col),
+            border_locked_inactive = rgb(border_col),
         },
         groupbar = {
             font_family = "Terminus",

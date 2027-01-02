@@ -319,6 +319,8 @@ def draw_preview(cr, w, h, p):
 # lavender last: when a theme reuses a colour, the plainer name (green, blue...) is listed
 RING_SLOTS = ("fg", "blue", "cyan", "green", "red", "purple", "yellow", "lavender")
 RING_FILE = os.path.join(CONF, "ring-colours")
+WINDOW_FRAME = os.path.join(CONF, "window-frame")   # look.lua reads it
+FRAMES = [("framed", "framed"), ("double line", "double"), ("drop shadow", "shadow"), ("line", "line")]
 
 
 def ring_overrides():
@@ -551,6 +553,10 @@ class Settings(Gtk.ApplicationWindow):
         self.ring_menu.connect("notify::selected", self.on_ring)
         ring_row.append(self.ring_menu)
         page.append(ring_row)
+        cur = read_first(WINDOW_FRAME) or "framed"
+        self.choice_row(page, "window frame", "", [label for label, _ in FRAMES],
+                        next((i for i, (_, v) in enumerate(FRAMES) if v == cur), 0),
+                        lambda i: self.write_bar_setting(WINDOW_FRAME, FRAMES[i][1]))
         self.theme_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8)
         page.append(self.theme_box)
         self.theme_note = self.label("", "ds-note")

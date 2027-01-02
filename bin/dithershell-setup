@@ -8,7 +8,7 @@ a name, and go back to it later.
     dithershell-setup delete NAME
 
 Kept in ~/.local/share/dithershell/setups/NAME/: copies of these files from
-~/.config/dithershell: bar-*, clock-12h, workspace-names, palettize*, ring-colours,
+~/.config/dithershell: bar-*, clock-12h, workspace-names, palettize*, ring-colours, window-frame,
 snow, widgets, wallpaper-source, lock-wallpaper, workspace-wallpapers,
 wallpaper-theme, theme-auto, off-art-dither, and the theme's name. Not your notes,
 location, monitors, toggles or theme.lua itself. The wallpaper is kept as a link to
@@ -29,7 +29,7 @@ CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", HOME + "/.config"), "dithe
 SETUPS = os.path.join(os.environ.get("XDG_DATA_HOME", HOME + "/.local/share"), "dithershell", "setups")
 THEME = os.path.join(CONF, "theme.lua")
 SCRIPTS = os.path.join(HOME, ".config/hypr/scripts")
-KEEP = ["bar-*", "clock-12h", "workspace-names", "palettize*", "ring-colours", "snow", "widgets",
+KEEP = ["bar-*", "clock-12h", "workspace-names", "palettize*", "ring-colours", "window-frame", "snow", "widgets",
         "wallpaper-source", "lock-wallpaper", "workspace-wallpapers", "wallpaper-theme", "theme-auto",
         "off-art-dither"]
 LINKS = ("wallpaper-source", "lock-wallpaper")   # links to images: kept as links
