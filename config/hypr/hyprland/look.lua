@@ -82,13 +82,14 @@ end
 --   shadow is sharp)
 --   shadow    a thin ring with a hard drop shadow down and right, like old Macs
 --   line      just a thin ring
+--   bold      one thick ring
 local frame_style = "framed"
 do
     local f = io.open(home .. "/.config/dithershell/window-frame", "r")
     if f then
         local v = (f:read("l") or ""):match("^%s*(%S+)")
         f:close()
-        if v == "double" or v == "shadow" or v == "line" then frame_style = v end
+        if v == "double" or v == "shadow" or v == "line" or v == "bold" then frame_style = v end
     end
 end
 -- border: the ring Hyprland draws; outer: what sits outside it (the shadow); inner: the glow
@@ -101,8 +102,8 @@ elseif frame_style == "shadow" then
     border_size, border_col = 2, ring_inner
     shadow_range, shadow_offset, glow_on = 1, "6 6", false
     ring_outer = 7   -- room for the shadow, so it doesn't reach the next window
-elseif frame_style == "line" then
-    border_size, border_col = 2, ring_inner
+elseif frame_style == "line" or frame_style == "bold" then
+    border_size, border_col = frame_style == "bold" and 6 or 2, ring_inner
     shadow_on, glow_on = false, false
     ring_outer = 0
 end

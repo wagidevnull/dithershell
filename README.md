@@ -53,8 +53,8 @@ shows it again.
   click it to update in a terminal.
 - Network speed can go on the bar (settings > bar). With more than one keyboard
   layout set up, the bar shows the current one; click it to switch.
-- Window frames come in four styles (settings > theme): framed (the default), a DOS-style
-  double line, a hard drop shadow like old Macs, or a single line.
+- Window frames come in five styles (settings > theme): framed (the default), a DOS-style
+  double line, a hard drop shadow like old Macs, a thin line or a bold one.
 - Game mode (`/game`, or settings > toggles) drops the animations, window frames and
   gaps, allows tearing for games, and pauses snow and the visualizer. A controller icon
   shows on the bar while it's on; click it to turn it off.

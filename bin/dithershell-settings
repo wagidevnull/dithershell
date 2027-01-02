@@ -320,7 +320,7 @@ def draw_preview(cr, w, h, p):
 RING_SLOTS = ("fg", "blue", "cyan", "green", "red", "purple", "yellow", "lavender")
 RING_FILE = os.path.join(CONF, "ring-colours")
 WINDOW_FRAME = os.path.join(CONF, "window-frame")   # look.lua reads it
-FRAMES = [("framed", "framed"), ("double line", "double"), ("drop shadow", "shadow"), ("line", "line")]
+FRAMES = [("framed", "framed"), ("double line", "double"), ("drop shadow", "shadow"), ("line", "line"), ("bold", "bold")]
 
 
 def ring_overrides():
